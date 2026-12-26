@@ -318,3 +318,8 @@
 @media screen and (max-width:380px){.tokenhero .queue-voice-language select{flex:1 1 100%;width:100%}}
 
 .tokenhero .queue-voice-warning{margin:-3px 0 12px;color:#ffe6a6;font-size:12px;line-height:1.5;text-align:left}
+
+.trial-extension-panel{padding:18px;margin:16px 0;background:#f1f8f7;border:1px solid #c8e1dc;border-radius:14px;overflow-wrap:anywhere}
+.trial-extension-panel h3{margin:0 0 8px;color:#164b48;font-size:1.05rem}
+.trial-extension-panel p{margin:8px 0 12px}
+.trial-extension-panel .btn{white-space:normal}

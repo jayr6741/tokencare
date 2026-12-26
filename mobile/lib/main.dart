@@ -532,6 +532,19 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         destinations: tabs) : null,
     );
   }
+  Future<void> requestTrialExtension(Membership c) async {
+    if (busy || !c.isOwner || c.subscription['canRequestExtension'] != true) return;
+    final reason = await showDialog<String>(context: context, builder: (_) => const TrialExtensionDialog());
+    if (reason == null || !mounted || clinic?.id != c.id || busy) return;
+    setState(() => busy = true);
+    try {
+      await api.post('$base/trial-extension', {'reason': reason});
+      if (mounted) toast(context, 'Trial extension requested. Awaiting approval.');
+      await refresh();
+    } catch (e) {
+      if (mounted) toast(context, message(e));
+    } finally { if (mounted) setState(() => busy = false); }
+  }
   Widget lock(Membership c) => wrap([
     const SizedBox(height: 26), Card(child: Padding(padding: const EdgeInsets.all(26),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -546,6 +559,17 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         const SizedBox(height: 18),
         Text('Plan: ${c.plan}\nValid until: ${c.expiry}', textAlign: TextAlign.center),
         const SizedBox(height: 18),
+        if (c.isOwner && c.status == 'Active' && c.subscription['canRequestExtension'] == true) ...[
+          if (object(c.subscription['extensionRequest'])['status'] == 'Pending')
+            const Text('Trial extension requested. Awaiting Super Admin approval.', textAlign: TextAlign.center)
+          else ...[
+            if (object(c.subscription['extensionRequest'])['status'] == 'Rejected')
+              const Text('Previous extension request was declined.', textAlign: TextAlign.center),
+            OutlinedButton.icon(onPressed: busy ? null : () => requestTrialExtension(c),
+              icon: const Icon(Icons.schedule), label: const Text('Request trial extension')),
+          ],
+          const SizedBox(height: 12),
+        ],
         if (!isIOSApp && c.isOwner && c.status != 'Suspended') FilledButton.icon(
           onPressed: () => openWeb(context, api, '/dashboard'),
           icon: const Icon(Icons.open_in_new), label: const Text('Manage plan on website')),
@@ -845,4 +869,29 @@ class _UsersPageState extends State<UsersPage> {
           ]),
         ])))),
     ]));
+}
+
+class TrialExtensionDialog extends StatefulWidget {
+  const TrialExtensionDialog({super.key});
+  @override
+  State<TrialExtensionDialog> createState() => _TrialExtensionDialogState();
+}
+class _TrialExtensionDialogState extends State<TrialExtensionDialog> {
+  final reason = TextEditingController();
+  @override
+  void dispose() { reason.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('Request trial extension'),
+    content: Column(mainAxisSize: MainAxisSize.min, children: [
+      const Text('Your clinic stays locked until the Super Admin approves the request.'),
+      TextField(controller: reason, maxLength: 300, maxLines: 3,
+        decoration: const InputDecoration(labelText: 'Reason (optional)')),
+    ]),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+      FilledButton(onPressed: () => Navigator.pop(context, reason.text.trim()), child: const Text('Send request')),
+    ],
+  );
 }

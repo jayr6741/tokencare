@@ -1,6 +1,7 @@
 export type Lang='en'|'hi'|'gu';
 export type Role='clinic'|'reception';
-export interface Subscription{status:string;source?:'paid'|'trial'|null;plan?:string|null;expiresAt?:number|null;daysRemaining?:number}
+export interface TrialExtension{id:string;status:"Pending"|"Approved"|"Rejected";reason:string;requestedAt:number;decidedAt:number|null;days:number|null}
+export interface Subscription{status:string;source?:'paid'|'trial'|null;plan?:string|null;expiresAt?:number|null;daysRemaining?:number;extensionRequest?:TrialExtension|null;canRequestExtension?:boolean}
 export interface Clinic{id:string;name:string;doctor:string;status:string;timing:string;duration:number;role:Role;subscription?:Subscription}
 export interface User{id:string;email:string;super:boolean;legacy?:boolean}
 export interface Session{user:User|null;clinics:Clinic[];legacySignedIn?:boolean}
@@ -10,7 +11,7 @@ export interface PublicClinic{id:string;name:string;doctor:string;timing:string;
 export interface Plan{id:string;name:string;price:number;description:string}
 export interface Order{provider_order:string;plan_name:string;amount:number;mode:string;status:string;expires_at:number|null;clinic?:string}
 export interface Billing{subscription:Subscription;paymentConfigured:boolean;mode:string|null;orders:Order[]}
-export interface Trial{status:string;expiresAt?:number|null;daysRemaining?:number}
+export interface Trial{status:string;expiresAt?:number|null;daysRemaining?:number;extensionRequest?:TrialExtension|null;canRequestExtension?:boolean}
 export interface AdminClinic{id:string;name:string;doctor:string;ownerEmail:string|null;status:string;subscription:Subscription;trial?:Trial}
 export interface AdminData{clinics:AdminClinic[];orders:Order[];plans:Plan[];revenue:number;trialPolicy:{days:number}}
 export interface Gateway{configured:boolean;mode:string|null;webhookUrl:string;source:string;missing:string[];invalid:boolean}

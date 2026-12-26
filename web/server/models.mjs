@@ -17,7 +17,7 @@ export const definitions={
  platform_settings:schema({key:str(),value:str(),updated_at:num()},[unique({key:1})]),
  rate_buckets:schema({key:str(),count:num(),expires_at:num(),expiresAt:{type:Date,required:true}},[unique({key:1}),[{expiresAt:1},{expireAfterSeconds:0}]]),
  audit:schema({id:str(),actor:nullableStr,clinic_id:nullableStr,action:str(),detail:{type:String,default:''},created_at:num()},[unique({id:1}),plain({clinic_id:1,created_at:-1})]),
- clinic_trials:schema({clinic_id:str(),granted_at:num(),expires_at:num(),revoked_at:nullableNum,updated_at:num()},[unique({clinic_id:1})]),
+ clinic_trials:schema({clinic_id:str(),granted_at:num(),expires_at:num(),revoked_at:nullableNum,updated_at:num(),extension_request_id:nullableStr,extension_status:{type:String,enum:[null,"Pending","Approved","Rejected"],default:null},extension_reason:nullableStr,extension_requested_at:nullableNum,extension_decided_at:nullableNum,extension_days:nullableNum},[unique({clinic_id:1})]),
  accounts:schema({trial_days:num(false),email:str(),principal_id:str(),salt:str(),password_hash:str(),legacy_verified:num(true,{default:0}),created_at:num()},[unique({email:1}),unique({principal_id:1})]),
  account_sessions:schema({token_hash:str(),email:str(),expires_at:num(),created_at:num(),expiresAt:{type:Date,required:true}},[unique({token_hash:1}),[{expiresAt:1},{expireAfterSeconds:0}]]),
  staff_invites:schema({clinic_id:str(),email:str(),code_hash:str(),expires_at:num(),created_at:num()},[unique({clinic_id:1,email:1}),unique({code_hash:1})]),
