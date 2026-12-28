@@ -3,7 +3,7 @@ import type { ReactNode, FormEvent } from 'react';
 import {useState,useEffect,useRef} from 'react';
 import {DASH_TEXT,paths} from './copy';
 import type {Lang,Role,Subscription} from './types';
-export const roleNames:Record<Role,string>={clinic:'Clinic / Doctor',reception:'Receptionist'};
+export const roleNames:Record<Role,string>={clinic:'Clinic / Doctor',reception:'Assistant / Receptionist'};
 export const money=(n:number)=>'₹'+Number(n||0).toLocaleString('en-IN',{maximumFractionDigits:2});
 export const day=(n?:number|null)=>n?new Date(n).toLocaleDateString('en-IN',{dateStyle:'medium',timeZone:'Asia/Kolkata'}):'—';
 export const ui=(s:string,lang:Lang='en')=>DASH_TEXT[lang]?.[s]||s;

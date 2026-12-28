@@ -323,3 +323,22 @@
 .trial-extension-panel h3{margin:0 0 8px;color:#164b48;font-size:1.05rem}
 .trial-extension-panel p{margin:8px 0 12px}
 .trial-extension-panel .btn{white-space:normal}
+
+/* Reception dashboard: intake and waiting are primary; consultation controls stay available. */
+.assistant-workspace{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);grid-template-areas:"intake current" "waiting current" "missed missed";gap:18px;align-items:start}
+.assistant-intake{grid-area:intake;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:14px;background:#f2faf8;border-color:#c4e2db}
+.assistant-intake-icon{display:grid;place-items:center;width:54px;height:54px;border-radius:16px;background:#d6eee8;color:#10766c}
+.assistant-intake-icon .ui-icon{width:26px;height:26px}
+.assistant-intake-copy h2{margin:0 0 4px}
+.assistant-intake-copy p{margin:0}
+.assistant-intake>.btn{grid-column:1/-1;width:100%;min-height:54px;justify-content:center}
+.assistant-intake-details{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.assistant-intake-details>div{display:flex;flex-direction:column;gap:8px;padding:12px 10px;border:1px solid #d9e6e3;border-radius:12px;background:#fff;min-width:0}
+.assistant-intake-details small{color:#536b7a;line-height:1.3;font-weight:600;overflow-wrap:anywhere}
+.assistant-intake-details strong{font-size:25px;line-height:1.1;color:#173c50}
+.assistant-current{grid-area:current;min-width:0}
+.assistant-waiting{grid-area:waiting;min-width:0}
+.assistant-missed{grid-area:missed;min-width:0}
+.assistant-serving.tokenhero .ring{width:90px;height:90px;font-size:36px;margin:12px auto}
+.assistant-serving.tokenhero .label{text-transform:uppercase}
+@media(max-width:900px){.assistant-workspace{grid-template-columns:minmax(0,1fr);grid-template-areas:"intake" "current" "waiting" "missed";gap:14px}.assistant-intake-details{gap:6px}.assistant-intake-details>div{padding:10px 7px}.assistant-intake-details small{font-size:12px}}

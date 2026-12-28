@@ -579,14 +579,28 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
   ]);
   Widget queuePage() {
     final current = serving;
+    final assistant = clinic?.isReceptionist == true;
     final enabled = !busy && error == null && !fetching;
     return wrap([
       Row(children: [
-        const Expanded(child: Text('Live queue', style: TextStyle(fontSize: 27, fontWeight: FontWeight.w800, color: ink))),
+        Expanded(child: Text(assistant ? 'Assistant workspace' : 'Doctor consultation', style: const TextStyle(fontSize: 25, fontWeight: FontWeight.w800, color: ink))),
         Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(color: const Color(0xffe2f4ee), borderRadius: BorderRadius.circular(30)),
           child: Text(error == null ? 'Live' : 'Sync paused', style: TextStyle(color: error == null ? teal : muted, fontWeight: FontWeight.w700, fontSize: 12))),
       ]),
+      if (assistant) ...[
+        const SizedBox(height: 12),
+        Card(color: const Color(0xffeaf6f3), child: Padding(padding: const EdgeInsets.all(16), child:
+          Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Text('Register a patient', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: ink)),
+            const SizedBox(height: 6),
+            const Text('Create a token without a phone or QR scan.', style: TextStyle(color: muted)),
+            const SizedBox(height: 12),
+            FilledButton.icon(onPressed: enabled ? generateToken : null, icon: const Icon(Icons.add_circle_outline), label: const Text('Generate token')),
+            const SizedBox(height: 12),
+            Text(waiting.isEmpty ? 'Next in queue: —' : 'Next in queue: #${waiting.first.number}', style: const TextStyle(fontWeight: FontWeight.w700, color: ink)),
+          ]))),
+      ],
       const SizedBox(height: 12),
       Row(children: [
         Expanded(child: metric('Waiting', waiting.length, Icons.groups_2_outlined)),
@@ -606,7 +620,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           const SizedBox(height: 4),
           AnimatedSwitcher(duration: const Duration(milliseconds: 220),
             child: Text(current == null ? '—' : '#${current.number}', key: ValueKey(current?.number),
-              textAlign: TextAlign.center, style: const TextStyle(fontSize: 70, height: 1.2, color: Colors.white, fontWeight: FontWeight.w800))),
+              textAlign: TextAlign.center, style: TextStyle(fontSize: assistant ? 44 : 70, height: 1.2, color: Colors.white, fontWeight: FontWeight.w800))),
           Text(current?.alias ?? 'No active token', textAlign: TextAlign.center, style: const TextStyle(color: Color(0xffd1efea), fontSize: 15)),
           const SizedBox(height: 20),
           FilledButton.icon(onPressed: enabled && (current != null || waiting.isNotEmpty) ? next : null,
@@ -619,10 +633,12 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
               icon: const Icon(Icons.person_off_outlined), label: const Text('Skip — patient absent')),
           ],
         ])),
-      const SizedBox(height: 14),
-      FilledButton.icon(onPressed: enabled ? generateToken : null, icon: const Icon(Icons.add_circle_outline), label: const Text('Generate token')),
-      const SizedBox(height: 6),
-      const Text('For walk-in patients. No phone required.', textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 12)),
+      if (!assistant) ...[
+        const SizedBox(height: 14),
+        OutlinedButton.icon(onPressed: enabled ? generateToken : null, icon: const Icon(Icons.add_circle_outline), label: const Text('Generate token')),
+        const SizedBox(height: 6),
+        const Text('For walk-in patients. No phone required.', textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 12)),
+      ],
       const SizedBox(height: 22),
       const Text('Waiting list', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: ink)),
       const SizedBox(height: 8),

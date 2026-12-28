@@ -18,7 +18,7 @@ class Membership {
   bool get supported => isOwner || isReceptionist;
   bool get active => supported && status == 'Active' &&
       subscription['status'] == 'Active';
-  String get roleLabel => isOwner ? 'Clinic / Doctor' : 'Receptionist';
+  String get roleLabel => isOwner ? 'Clinic / Doctor' : 'Assistant / Receptionist';
   String get plan => subscription['plan']?.toString() ?? 'No plan';
   String get expiry {
     final value = subscription['expiresAt'];

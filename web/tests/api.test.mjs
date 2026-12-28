@@ -478,3 +478,29 @@ test('expired trial extension requests require owner access and a single Super A
  const superData=await call('/api/super/overview',{user:owner});
  assert.equal(superData.json.clinics.find(c=>c.id===id).trial.extensionRequest.status,'Approved');
 });
+
+test('doctor and assistant use the same live queue controls while account permissions remain distinct',async()=>{
+ const ownerUser={id:'roles-doctor',email:'roles-doctor@example.com'};
+ const assistant={id:'roles-reception',email:'roles-reception@example.com'};
+ const created=await call('/api/clinics',{method:'POST',user:ownerUser,body:{name:'Role workspace test',doctor:'Dr Roles'}});
+ assert.equal(created.status,201);
+ const id=created.json.id,base='/api/clinic/'+id;
+ await DB.insert('members',{clinic_id:id,email:assistant.email,user_id:assistant.id,role:'reception',created_at:Date.now()});
+ const post=(suffix,body,user)=>call(base+suffix,{method:'POST',body,user});
+ assert.equal((await call(base,{user:ownerUser})).json.clinic.role,'clinic');
+ assert.equal((await call(base,{user:assistant})).json.clinic.role,'reception');
+ const a=await post('/queue',{alias:'First',requestId:randomUUID()},assistant);
+ const b=await post('/queue',{alias:'Second',requestId:randomUUID()},ownerUser);
+ const c=await post('/queue',{alias:'Third',requestId:randomUUID()},assistant);
+ assert.equal(a.status,201);assert.equal(b.status,201);assert.equal(c.status,201);
+ assert.equal((await post('/queue/next',{expectedServingId:a.json.id},assistant)).status,200);
+ assert.equal((await post('/queue/skip',{expectedServingId:b.json.id},assistant)).status,200);
+ assert.equal((await post('/queue/next',{expectedServingId:c.json.id},ownerUser)).status,200);
+ assert.equal((await call(base+'/staff',{user:assistant})).status,403);
+ assert.equal((await call(base+'/billing',{user:assistant})).status,403);
+ assert.equal((await call(base+'/staff',{user:ownerUser})).status,200);
+ const ui=readFileSync('components/Workspace.tsx','utf8');
+ assert.match(ui,/if\(assistant\)return/);
+ assert.match(ui,/assistant-intake/);
+ assert.match(ui,/Doctor consultation/);
+});
