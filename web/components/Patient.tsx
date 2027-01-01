@@ -1,4 +1,5 @@
 'use client';
+import {Skeleton,Spinner} from './Loading';
 import {watchQueue,refreshQueue} from './live';
 import {PatientAppointments} from './Appointments';
 import {speakText,prepareVoice,stopVoice} from './voice';
@@ -86,25 +87,25 @@ export default function Patient({clinicId,notify}:{clinicId:string;notify:Notify
  const installText=INSTALL_TEXT[lang],setupText=SETUP_TEXT[lang];
  const shortcut=(location:'page'|'sheet')=>installHidden?(location==='sheet'?<p className="setup-installed"><Icon name="check"/> {setupText.installed}</p>:null):<section className="patient-install" style={{display:'grid',gap:5,margin:'0'}}>
   <button type="button" className={location==='sheet'?"btn green":"btn ghost"} disabled={installBusy} aria-expanded={installHelp} aria-controls={"patient-install-help-"+location} onClick={()=>void installShortcut()} style={{minHeight:44,width:'100%',margin:0,padding:'7px 9px',whiteSpace:'normal',fontSize:14,lineHeight:1.3,display:'flex',alignItems:'center',justifyContent:'center',gap:7}}>
-   <Icon name="download"/>{installBusy?installText.busy:location==='sheet'?setupText.install:installText.add}
+   {installBusy?<Spinner/>:<Icon name="download"/>}{installBusy?installText.busy:location==='sheet'?setupText.install:installText.add}
   </button>
   <p id={"patient-install-help-"+location} hidden={!installHelp} role="status" style={{margin:0,padding:'8px 10px',background:'#eaf4f4',borderRadius:10,color:'#35566d',fontSize:13,lineHeight:1.5,overflowWrap:'anywhere'}}>{appleDevice?installText.ios:installText.other}</p>
  </section>;
  const notifications=(location:'page'|'sheet')=>token&&active(token)?<section className="ticket-notifications">
   {permission==='unsupported'?<p>{pl.unsupported}</p>:permission==='denied'?<p>{pl.blocked}</p>:<>
-   <Button kind={(location==='sheet'?'green':'secondary')+' full-btn'} icon={enabled===token.id&&permission==='granted'?'check':'speaker'} disabled={pushBusy||(location==='sheet'&&enabled===token.id&&permission==='granted')} onClick={()=>enabled===token.id&&permission==='granted'?void disable():void enable()}>{pushBusy?pl.busy:enabled===token.id&&permission==='granted'?(location==='sheet'?pl.on:pl.off):setupText.notifications}</Button>
+   <Button kind={(location==='sheet'?'green':'secondary')+' full-btn'} icon={enabled===token.id&&permission==='granted'?'check':'speaker'} busy={pushBusy} disabled={(location==='sheet'&&enabled===token.id&&permission==='granted')} onClick={()=>enabled===token.id&&permission==='granted'?void disable():void enable()}>{pushBusy?pl.busy:enabled===token.id&&permission==='granted'?(location==='sheet'?pl.on:pl.off):setupText.notifications}</Button>
    <p>{enabled===token.id&&permission==='granted'?pl.on:pl.desc}</p>
    {pushError&&<p role="alert">{pushError}</p>}
   </>}
  </section>:null;
- const bookButton=<Button id="patient-book" kind="green full-btn patient-primary" disabled={busy||info?.bookingOpen===false} icon="plus" onClick={()=>void book()}>{token?l.again:l.get}</Button>;
+ const bookButton=<Button id="patient-book" kind="green full-btn patient-primary" busy={busy} disabled={info?.bookingOpen===false} icon="plus" onClick={()=>void book()}>{token?l.again:l.get}</Button>;
  const hoursNotice=info?.clinicStatus?<p className={'patient-hours-status '+(info.clinicStatus==='Open'?'is-open':'is-closed')} role="status"><strong>{ui(info.clinicStatus==='Break'?'Clinic on break':info.clinicStatus==='Open'?'Clinic open':'Clinic closed',lang)}</strong>{info.clinicStatus==='Break'?<span>{ui('You can generate a token during the break. Please wait until the clinic resumes.',lang)}</span>:info.bookingOpen===false&&<span>{ui('New QR tokens are paused. You can still book an advance appointment.',lang)}</span>}</p>:null;
  const advance=<PatientAppointments key={clinicId} clinicId={clinicId} lang={lang} onTrack={id=>{track.current=id;setToken(null);setTracked(id);try{localStorage.setItem(key+':token',id)}catch{}}}/>;
  const top=<div className="patient-top"><div className="public-brand"><span className="patient-brand-mark" aria-hidden="true">✚</span><span>TokenCare</span></div><div className="lang-select" role="group" aria-label={l.lang}>{([['en','English'],['hi','हिन्दी'],['gu','ગુજરાતી']] as const).map(([k,label])=><button type="button" key={k} aria-pressed={lang===k} className={lang===k?'selected':''} onClick={()=>changeLang(k)}>{label}</button>)}</div></div>;
  if(error)return <main className="public-page">{top}<div className="card lock-card"><div className="lock-mark"><Icon name="lock"/></div><h1>{l.offline}</h1><p>{l.contact}</p><Button kind="green full-btn" icon="refresh" onClick={()=>void refresh()}>{l.retry}</Button><Button kind="secondary full-btn" icon="speaker" onClick={listen}>{l.help}</Button></div></main>;
  const reconnectText={en:'Connection interrupted. Reconnecting… Token status may be out of date.',hi:'कनेक्शन टूट गया। फिर से जुड़ रहे हैं… टोकन की स्थिति पुरानी हो सकती है।',gu:'કનેક્શન તૂટી ગયું છે. ફરી જોડાઈ રહ્યા છીએ… ટોકનની સ્થિતિ જૂની હોઈ શકે છે.'}[lang];
  const reconnectNotice=connectionLost?<p role="status" className="card" style={{padding:12,color:'#855900'}}>{reconnectText}</p>:null;
- if(!info)return <main className="public-page">{top}<div className="card" aria-live="polite">{connectionLost?reconnectText:'Loading…'}{connectionLost&&<Button kind="secondary full-btn" onClick={refresh}>{l.retry}</Button>}</div></main>;
+ if(!info)return <main className="public-page">{top}<div className={connectionLost?"card":"patient-loading"}>{connectionLost?<p role="status">{reconnectText}</p>:<Skeleton variant="patient" lang={lang}/>}{connectionLost&&<Button kind="secondary full-btn" onClick={refresh}>{l.retry}</Button>}</div></main>;
  const status=token?({Waiting:l.waiting,Serving:l.serving,Completed:l.completed,Missed:l.missed,Cancelled:l.cancelled,Expired:l.expired} as Record<string,string>)[token.status]||token.status:'';
  // The booked view is separate from the booking form, including restored tokens.
  if(token)return <main className="public-page patient-ticket-view">

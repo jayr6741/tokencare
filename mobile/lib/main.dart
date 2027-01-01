@@ -136,7 +136,7 @@ class _SessionScreenState extends State<SessionScreen> {
   }
   @override
   Widget build(BuildContext context) {
-    if (loading) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    if (loading) return const Scaffold(body: Center(child: TokenCareLoader(brand: true)));
     if (error != null) return Scaffold(body: Center(child: Padding(
       padding: const EdgeInsets.all(24), child: Column(mainAxisSize: MainAxisSize.min, children: [
         const Icon(Icons.wifi_off_rounded, size: 48), const SizedBox(height: 16),
@@ -161,6 +161,33 @@ class Logo extends StatelessWidget {
     const SizedBox(width: 10),
     const Text('TokenCare', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800, color: ink)),
   ]);
+}
+
+// Loading surfaces use the same TokenCare colors as the web app.
+class TokenCareLoader extends StatelessWidget {
+  const TokenCareLoader({super.key, this.brand = false});
+  final bool brand;
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: 'Loading TokenCare', liveRegion: true,
+    child: Column(mainAxisSize: MainAxisSize.min, children: [
+      SizedBox(width: 94, height: 94, child: Stack(alignment: Alignment.center, children: [
+        SizedBox.expand(child: CircularProgressIndicator(strokeWidth: 3, color: teal,
+          backgroundColor: pale, value: MediaQuery.disableAnimationsOf(context) ? .65 : null)),
+        Container(width: 64, height: 64, decoration: BoxDecoration(
+          color: teal, borderRadius: BorderRadius.circular(20)),
+          child: const Icon(Icons.medical_services_outlined, size: 34, color: Colors.white)),
+      ])),
+      if (brand) ...[
+        const SizedBox(height: 18),
+        const Text('TokenCare', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: ink)),
+      ],
+      const SizedBox(height: 20),
+      SizedBox(width: 120, child: ClipRRect(borderRadius: BorderRadius.circular(6),
+        child: LinearProgressIndicator(minHeight: 4, color: teal, backgroundColor: pale,
+          value: MediaQuery.disableAnimationsOf(context) ? .65 : null))),
+    ]),
+  );
 }
 
 class LoginHeader extends StatelessWidget {
@@ -488,7 +515,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         IconButton(onPressed: busy ? null : widget.onSignOut, tooltip: 'Sign out', icon: const Icon(Icons.logout)),
       ]),
       body: SafeArea(top: false, bottom: !c.active || !snapshotReady, child: Column(children: [
-        if (fetching) const LinearProgressIndicator(minHeight: 2),
+        if (fetching || busy) const LinearProgressIndicator(minHeight: 2),
         Padding(padding: const EdgeInsets.fromLTRB(18, 10, 18, 4), child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Row(children: [
@@ -515,7 +542,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
               TextButton(onPressed: refresh, child: const Text('Retry'))])))),
         Expanded(child: !snapshotReady
           ? Center(child: error == null
-            ? const CircularProgressIndicator()
+            ? const TokenCareLoader()
             : OutlinedButton.icon(onPressed: refresh, icon: const Icon(Icons.refresh), label: const Text('Retry connection')))
           : !c.active ? lock(c) : switch (page) {
           0 => queuePage(),

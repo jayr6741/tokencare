@@ -1,4 +1,5 @@
 'use client';
+import {Skeleton} from './Loading';
 import {useEffect,useRef,useState} from 'react';
 import {api,post,patch,Button,Badge,Form,Heading,Icon,ui} from './common';
 import {refreshQueue} from './live';
@@ -33,17 +34,17 @@ export function PatientAppointments({clinicId,lang,onTrack}:{clinicId:string;lan
  async function cancel(){if(!saved||working.current)return;if(!window.confirm(t('Cancel this appointment?')))return;working.current=true;setBusy(true);setError('');try{const r=await api<{appointment:Appointment}>(base+'/'+saved.date+'/'+saved.id,{method:'DELETE'});save(r.appointment);await load()}catch(e){setError(message(e))}finally{working.current=false;setBusy(false)}}
  return <section className="card appointment-public">
  <div className="appointment-title"><span className="appointment-icon"><Icon name="history"/></span><div><h2>{t(saved?'My advance appointment':'Advance appointment')}</h2><p>{t('Reserve a time slot for the next two days.')}</p></div></div>
- {!open?<Button kind="secondary full-btn" icon="history" onClick={()=>setOpen(true)}>{t('Book advance appointment')}</Button>:<>
+ {!open?<Button kind="secondary full-btn" icon="history" onClick={()=>{if(!availability)setLoading(true);setOpen(true)}}>{t('Book advance appointment')}</Button>:<>
  {error&&<p role="alert" className="auth-error">{error}</p>}
  {saved?<div className="appointment-receipt"><Badge value={saved.status} lang={lang}/><span>{t('Your advance token')}</span><strong>#{saved.tokenNumber}</strong><b>{dateText(saved.date,lang)} · {timeText(saved.time,lang)}</b><p>{t(saved.status==='Confirmed'?'Show this token at reception on the appointment date. It joins the live queue after check-in.':saved.status==='Checked in'?'You are checked in. Track your live token.':'This appointment was cancelled.')}</p>
  {saved.status==='Checked in'&&<Button kind="green full-btn" onClick={()=>onTrack(saved.tokenId)}>{t('Track my token')}</Button>}
  {saved.status==='Confirmed'&&<><Button kind="secondary full-btn" disabled={busy} icon="refresh" onClick={()=>void check(saved).catch(e=>setError(message(e)))}>{t('Refresh status')}</Button><Button kind="ghost full-btn" disabled={busy} onClick={()=>void cancel()}>{t('Cancel appointment')}</Button></>}
  {saved.status!=='Confirmed'&&<Button kind="secondary full-btn" onClick={()=>{save(null);void load()}}>{t('Book another appointment')}</Button>}
- </div>:loading&&!availability?<p>{t('Loading slots…')}</p>:availability?.enabled?<form className="form appointment-form" onSubmit={e=>{e.preventDefault();void book()}}>
+ </div>:loading&&!availability?<Skeleton variant="slots" lang={lang}/>:availability?.enabled?<form className="form appointment-form" onSubmit={e=>{e.preventDefault();void book()}}>
  <label>{t('Select date')}</label><div className="appointment-dates">{availability.days.map(day=><button type="button" key={day.date} className={date===day.date?'selected':''} aria-pressed={date===day.date} onClick={()=>{setDate(day.date);setTime('')}}>{dateText(day.date,lang)}<small>{day.slots.length} {t('slots')}</small></button>)}</div>
  <label>{t('Select time')}</label>{selected?.slots.length?<div className="appointment-slots">{selected.slots.map(slot=><button type="button" key={slot} className={time===slot?'selected':''} aria-pressed={time===slot} onClick={()=>setTime(slot)}>{timeText(slot,lang)}</button>)}</div>:<p>{t('No available slots for this date.')}</p>}
  <label>{t('Patient name')}<input value={name} onChange={e=>setName(e.target.value)} maxLength={50} required autoComplete="name"/></label>
- <Button type="submit" kind="green full-btn" disabled={busy||!name.trim()||!selected?.slots.includes(time)} icon="check">{t(busy?'Booking…':'Confirm appointment')}</Button>
+ <Button type="submit" kind="green full-btn" busy={busy} disabled={!name.trim()||!selected?.slots.includes(time)} icon="check">{t(busy?'Booking…':'Confirm appointment')}</Button>
  </form>:availability?<p>{t('Advance appointments are not enabled for this clinic yet.')}</p>:<Button kind="secondary full-btn" onClick={()=>void load()}>{t('Refresh slots')}</Button>}
  <Button kind="ghost full-btn" onClick={()=>setOpen(false)}>{t('Close appointment section')}</Button>
  </>}
@@ -61,6 +62,7 @@ export function ClinicAppointments({clinic,lang,notify}:{clinic:Clinic;lang:Lang
  return <>
  <Heading title="Advance appointments" description="View scheduled patients and activate their reserved tokens when they arrive." lang={lang} action={<Button kind="secondary" icon="refresh" onClick={()=>void load()}>{t('Refresh')}</Button>}/>
  {error&&<p className="auth-error" role="alert">{error}</p>}
+ {!data&&!error&&<Skeleton variant="appointments" lang={lang}/>}
  {data&&<><section className="card appointment-config"><div className="row"><div><h2>{t('Appointment schedule')}</h2><p>{data.schedule.enabled?timeText(data.schedule.start,lang)+' – '+timeText(data.schedule.end,lang)+' · '+data.schedule.minutes+' min':t('Advance booking is disabled')}</p></div>{owner&&<Button kind="secondary" onClick={()=>setEditing(v=>!v)}>{t(editing?'Close':'Edit schedule')}</Button>}</div>
  {owner&&editing&&<Form submit={t('Save schedule')} onSubmit={async v=>{await patch(base+'/schedule',{...readHours(v,data.schedule.autoPause),enabled:v.enabled==='yes',minutes:Number(v.minutes)});setEditing(false);notify(t('Appointment schedule saved'));await load()}}>
  <label className="appointment-check"><input type="checkbox" name="enabled" value="yes" defaultChecked={data.schedule.enabled}/>{t('Enable advance appointments')}</label>

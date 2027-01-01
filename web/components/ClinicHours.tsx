@@ -1,4 +1,5 @@
 'use client';
+import {Skeleton} from './Loading';
 import {useEffect,useState} from 'react';
 import {api,patch,Form,Icon,ui,Button} from './common';
 import type {Clinic,Lang,ClinicHours} from './types';
@@ -29,7 +30,7 @@ export function ClinicSettings({clinic,lang,notify,onSaved}:{clinic:Clinic;lang:
  const [hours,setHours]=useState<ClinicHours|null>(null),[error,setError]=useState(''),[version,setVersion]=useState(0);
  async function load(){try{setError('');const r=await api<{hours:ClinicHours;configured:boolean}>(base);setHours({...r.hours,autoPause:r.configured?r.hours.autoPause:true})}catch(e){setError(e instanceof Error?e.message:'Unable to load settings')}}
  useEffect(()=>{void load()},[base]);
- if(!hours)return <section className="card">{error?<><p role="alert">{error}</p><Button kind="secondary" onClick={()=>void load()}>{t('Refresh')}</Button></>:<p>{t('Loading…')}</p>}</section>;
+ if(!hours)return <section className="card">{error?<><p role="alert">{error}</p><Button kind="secondary" onClick={()=>void load()}>{t('Refresh')}</Button></>:<Skeleton lang={lang}/>}</section>;
  return <section className="card clinic-hours-card">
   <Form key={version} submit={t('Save settings')} onSubmit={async v=>{const h=readHours(v,v.autoPause==='yes');await patch(base,{name:v.name,doctor:v.doctor,duration:clinic.duration,hours:h});setHours(h);setVersion(n=>n+1);notify(t('Settings saved'));await onSaved()}}>
    <div className="fields"><label>{t('Clinic name')}<input name="name" required maxLength={80} defaultValue={clinic.name}/></label><label>{t('Doctor name')}<input name="doctor" required maxLength={80} defaultValue={clinic.doctor}/></label></div>

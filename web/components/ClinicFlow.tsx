@@ -1,6 +1,7 @@
 'use client';
 import {useEffect,useState,useCallback,useRef} from 'react';
 import {api,Button} from './common';
+import {AppLoader} from './Loading';
 import Patient from './Patient';
 import Auth from './Auth';
 import Workspace from './Workspace';
@@ -23,7 +24,7 @@ export default function ClinicFlow(){
  },[]);
  useEffect(()=>()=>{if(timer.current)clearTimeout(timer.current)},[]);
  return <div id="app" className="min-w-0">
-  {!route||loading?<main className="loading">Loading TokenCare…</main>:route.clinicId?<Patient clinicId={route.clinicId} notify={notify}/>:error?<main className="loading"><p role="alert">{error}</p><Button onClick={()=>location.reload()}>Try again</Button></main>:route.auth||!session?.user?<Auth path={route.path} owner={route.owner}/>:<Workspace initial={session} superRoute={route.path==='/super-admin'} notify={notify}/>}
+  {!route||loading?<AppLoader/>:route.clinicId?<Patient clinicId={route.clinicId} notify={notify}/>:error?<main className="loading"><p role="alert">{error}</p><Button onClick={()=>location.reload()}>Try again</Button></main>:route.auth||!session?.user?<Auth path={route.path} owner={route.owner}/>:<Workspace initial={session} superRoute={route.path==='/super-admin'} notify={notify}/>}
   <div id="toast" role="status" className={toast?'show':''}>{toast}</div>
  </div>
 }
