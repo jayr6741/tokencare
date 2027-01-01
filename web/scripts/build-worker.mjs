@@ -1,4 +1,4 @@
-import {readFileSync,writeFileSync,mkdirSync,rmSync,readdirSync,existsSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdirSync,rmSync,readdirSync,existsSync,cpSync} from 'node:fs';
 import {extname,join,relative} from 'node:path';
 import {createHash} from 'node:crypto';
 const assets={},types={},hashes={},binary={};
@@ -16,3 +16,5 @@ const output=process.argv.includes('--test')?'dist-test':'dist';
 rmSync(output,{recursive:true,force:true});mkdirSync(output+'/server',{recursive:true});
 writeFileSync(output+'/server/index.js','const TRUST_SITES_IDENTITY='+JSON.stringify(process.argv.includes('--test'))+';\nconst ASSETS='+JSON.stringify(assets)+';\nconst ASSET_TYPES='+JSON.stringify(types)+';\nconst HTML_HASHES='+JSON.stringify(hashes)+';\nconst ASSET_BINARY='+JSON.stringify(binary)+';\n'+readFileSync('worker/api.mjs','utf8'));
 
+
+for(const dir of ['core','domain'])cpSync('worker/'+dir,output+'/server/'+dir,{recursive:true});

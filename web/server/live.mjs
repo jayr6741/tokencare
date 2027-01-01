@@ -3,6 +3,8 @@ import {Readable} from 'node:stream';
 // One stream per visible page. A burst of writes shares a single queue read.
 export function liveHub(worker,env,serverless=false){
  const rooms=new Map();
+ const MAX_ROOMS=250,MAX_CLIENTS_PER_ROOM=100,MAX_CLIENTS=1000;
+ let totalClients=0;
  let watcher,midnight;
  // Share one IST midnight timer across all connected clinics.
  function scheduleReset(){
@@ -48,17 +50,20 @@ export function liveHub(worker,env,serverless=false){
   const token=url.searchParams.get('token');
   if(token&&!/^[\w-]{1,80}$/.test(token))return new Response(null,{status:400});
   if(req.headers.get("sec-fetch-site")==="cross-site")return new Response(null,{status:403});
-  const room=rooms.get(id)??{clients:new Set()};
+  const existingRoom=rooms.get(id);
+  if(totalClients>=MAX_CLIENTS||(!existingRoom&&rooms.size>=MAX_ROOMS)||(existingRoom&&existingRoom.clients.size>=MAX_CLIENTS_PER_ROOM))return new Response(null,{status:429,headers:{'Retry-After':'15','Cache-Control':'no-store'}});
+  const room=existingRoom??{clients:new Set()};
   if(!rooms.size)scheduleReset();
   rooms.set(id,room);
   const encoder=new TextEncoder();
   let close;
   const body=new ReadableStream({
    start(controller){
-    let busy=false,pending,closed=false,last='',expiry=Infinity;
+    let busy=false,pending,closed=false,last='',expiry=Infinity,first=true;
     const write=text=>controller.enqueue(encoder.encode(text));
     const pulse=setInterval(()=>{
-     if(Date.now()>=expiry){expiry=Infinity;changed(id)}
+     if(Date.now()>=expiry)expiry=Infinity;
+     changed(id);
      if(controller.desiredSize>0)write(': ping\n\n');
     },20000);
     const lifetime=serverless?setTimeout(()=>close(),52000):null;
@@ -66,7 +71,7 @@ export function liveHub(worker,env,serverless=false){
      if(closed)return;
      closed=true;clearInterval(pulse);clearTimeout(lifetime);
      req.signal.removeEventListener('abort',close);
-     room.clients.delete(send);
+     if(room.clients.delete(send))totalClients--;
      if(!room.clients.size){clearTimeout(room.scheduled);rooms.delete(id)}
      if(!rooms.size)clearTimeout(midnight);
      if(!rooms.size&&watcher){void watcher.close().catch(()=>{});watcher=null}
@@ -83,7 +88,7 @@ export function liveHub(worker,env,serverless=false){
       const data=JSON.stringify(result.data);
       if(data!==last){
        if(controller.desiredSize<=0)return close();
-       write('data: '+data+'\n\n');last=data;
+       write((first?'retry: 1500\n\n':'')+'data: '+data+'\n\n');first=false;last=data;
       }
      }catch(e){
       if(!closed){
@@ -98,10 +103,10 @@ export function liveHub(worker,env,serverless=false){
      }
     }
     send.close=close;
-    room.clients.add(send);
+    room.clients.add(send);totalClients++;
     req.signal.addEventListener('abort',close,{once:true});
     if(req.signal.aborted)return close();
-    watch();write('retry: 1500\n\n');void send({});
+    watch();void send({});
    },
    cancel(){close()}
   });

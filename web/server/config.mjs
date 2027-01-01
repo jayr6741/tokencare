@@ -19,5 +19,6 @@ export function readConfig(env=process.env,{allowLocalHttp=false}={}){
  if(set&&set!==3)throw Error('Configure all three Razorpay values, or leave all three blank');
  const MONGODB_URI=required(env,'MONGODB_URI'),MONGODB_DB=(env.MONGODB_DB||'clinicflow').trim();
  if(!/^mongodb(\+srv)?:\/\//.test(MONGODB_URI)||!/^[-a-zA-Z0-9_]{1,60}$/.test(MONGODB_DB))throw Error('Invalid MongoDB configuration');
+ {const query=new URLSearchParams(MONGODB_URI.split('?')[1]||'');for(const [key,val] of query){if((/^tls(?:Insecure|AllowInvalidCertificates|AllowInvalidHostnames)$/i.test(key)&&/^(true|1)$/i.test(val))||(/^sslValidate$/i.test(key)&&/^(false|0)$/i.test(val)))throw Error('MongoDB TLS certificate validation must not be disabled')}}
  return {origin:origin.origin,PORT,MONGODB_URI,MONGODB_DB,localDev,workerEnv:{OWNER_EMAIL,CONFIG_ENCRYPTION_KEY,WEB_PUSH_VAPID_ENCRYPTED,...entries,...(localDev?{LOCAL_DEV_HTTP:true}:{})}};
 }

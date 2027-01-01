@@ -400,9 +400,8 @@ test('IST midnight resets connected queues and restarts numbering without deleti
  assert.equal(second.number,2);
  const hub=liveHub(worker,local);
  const reader=hub.subscribe(new Request(origin+'/api/live/staff/'+id,{headers})).body.getReader();
- const read=async()=>JSON.parse(new TextDecoder().decode((await reader.read()).value).slice(6)).tokens;
+ const read=async()=>{for(;;){const {value,done}=await reader.read();assert.ok(!done);const event=new TextDecoder().decode(value).split('\n').find(line=>line.startsWith('data: '));if(event)return JSON.parse(event.slice(6)).tokens}};
  try{
-  await reader.read();
   assert.deepEqual((await read()).map(x=>x.status),['Serving','Waiting']);
   t.mock.timers.tick(1000);
   t.mock.timers.tick(25);

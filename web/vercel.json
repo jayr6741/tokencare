@@ -6,7 +6,7 @@
   "functions": {
     "api/dispatch.mjs": {
       "maxDuration": 60,
-      "includeFiles": "dist/server/index.js"
+      "includeFiles": "dist/server/**"
     }
   },
   "rewrites": [
