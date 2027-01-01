@@ -546,7 +546,7 @@ test('advance appointment reserves token immediately, prevents overlapping slots
  assert.equal((await DB.findOne('tokens',{id:a.tokenId})).status,'Serving');
 });
 
-test('clinic hours: break-aware slots, automatic QR pause, existing token tracking and owner-only setup',async t=>{
+test('clinic hours: QR tokens during breaks, closed-hours pause, break-aware slots and owner-only setup',async t=>{
  const doc={id:'hours-doc',email:'hours-doc@example.com'},staff={id:'hours-staff',email:'hours-staff@example.com'};
  const c=await call('/api/clinics',{method:'POST',user:doc,body:{name:'Hours clinic',doctor:'Dr Hours'}});
  assert.equal(c.status,201);const id=c.json.id,base='/api/clinic/'+id,pub='/api/public/clinics/'+id;
@@ -567,10 +567,24 @@ test('clinic hours: break-aware slots, automatic QR pause, existing token tracki
  const actualDay=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
  const clock=t.mock.method(Date,'now',()=>Date.parse(actualDay+'T11:30:00+05:30'));
  try{
-  const status=await call(pub);assert.equal(status.json.clinicStatus,'Break');assert.equal(status.json.bookingOpen,false);
-  assert.equal((await call(pub+'/tokens',{method:'POST',body:{visitor:randomUUID()}})).status,409);
+  const status=await call(pub);assert.equal(status.json.clinicStatus,'Break');assert.equal(status.json.bookingOpen,true);
+  // No existing consultation: a break token is reserved in Waiting, not called immediately.
+  await DB.update('tokens',{id:token.json.id},{$set:{status:'Completed',active:false}});
+  const visitor=randomUUID();
+  const during=await call(pub+'/tokens',{method:'POST',body:{visitor}});
+  assert.equal(during.status,201);assert.equal(during.json.status,'Waiting');
+  assert.equal(during.json.nowServing,null);
+  const again=await call(pub+'/tokens',{method:'POST',body:{visitor}});
+  assert.equal(again.status,201);assert.equal(again.json.id,during.json.id);
+  // Staff can deliberately call the waiting patient.
+  const serve=await call(base+'/queue/next',{method:'POST',user:staff,body:{expectedServingId:null}});
+  assert.equal(serve.status,200);assert.equal(serve.json.calledToken.id,during.json.id);
   assert.equal((await call('/api/public/tokens/'+token.json.id)).status,200);
   assert.equal((await call(base+'/queue',{method:'POST',user:staff,body:{alias:'Staff patient',requestId:randomUUID()}})).status,201);
+  // At closing time, the configured automatic pause still works.
+  clock.mock.mockImplementation(()=>Date.parse(actualDay+'T17:00:00+05:30'));
+  const closed=await call(pub);assert.equal(closed.json.clinicStatus,'Closed');assert.equal(closed.json.bookingOpen,false);
+  assert.equal((await call(pub+'/tokens',{method:'POST',body:{visitor:randomUUID()}})).status,409);
   assert.equal((await patchHours({...hours,autoPause:false})).status,200);
   assert.equal((await call(pub)).json.bookingOpen,true);
   assert.equal((await call(pub+'/tokens',{method:'POST',body:{visitor:randomUUID()}})).status,201);

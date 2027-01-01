@@ -19,7 +19,7 @@ export function HoursFields({hours,lang,showAutoPause=false}:{hours:ClinicHours;
   </div>}
   <label>{t('Working days')}</label>
   <div className="appointment-days">{['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((d,i)=><label key={d}><input type="checkbox" name={'day'+i} value="yes" defaultChecked={hours.weekdays.includes(i)}/>{t(d)}</label>)}</div>
-  {showAutoPause&&<div className="hours-pause"><label className="appointment-check"><input type="checkbox" name="autoPause" value="yes" defaultChecked={hours.autoPause}/>{t('Automatically pause QR tokens outside clinic hours')}</label><p>{t('Patients can still track existing tokens and book future appointments. Staff can continue managing the queue.')}</p></div>}
+  {showAutoPause&&<div className="hours-pause"><label className="appointment-check"><input type="checkbox" name="autoPause" value="yes" defaultChecked={hours.autoPause}/>{t('Automatically pause QR tokens when clinic is closed')}</label><p>{t('Patients can generate tokens during breaks, track existing tokens and book future appointments. Staff can continue managing the queue.')}</p></div>}
  </>
 }
 export const readHours=(v:Record<string,string>,autoPause:boolean):ClinicHours=>({start:v.start,end:v.end,breakStart:v.hasBreak==='yes'?v.breakStart:null,breakEnd:v.hasBreak==='yes'?v.breakEnd:null,weekdays:Array.from({length:7},(_,i)=>i).filter(i=>v['day'+i]==='yes'),autoPause});

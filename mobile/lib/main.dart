@@ -837,7 +837,7 @@ class _ClinicSettingsDialogState extends State<ClinicSettingsDialog> {
       if(hasBreak)...[clock('Break starts',breakStart,(v)=>breakStart=v),clock('Break ends',breakEnd,(v)=>breakEnd=v)],
       const Text('Working days'),
       Wrap(spacing:4,children:[for(var i=0;i<7;i++) FilterChip(label:Text(['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][i]),selected:weekdays.contains(i),onSelected:(v)=>setState(()=>v?weekdays.add(i):weekdays.remove(i)))]),
-      SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Pause QR tokens outside clinic hours'),value:autoPause,onChanged:(v)=>setState(()=>autoPause=v)),
+      SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Pause QR tokens when clinic is closed'),value:autoPause,onChanged:(v)=>setState(()=>autoPause=v)),
     ])),
     actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Back')),FilledButton(onPressed:save,child:const Text('Save'))]);
 }

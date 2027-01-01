@@ -97,7 +97,7 @@ async function callWaiting(tx,next,time){
  await tx.update('patient_push',{token_id:next.id},{$set:{delivery_turn:called_at,sent_at:null,last_attempt_at:null}},{many:true});
  return {...next,status:'Serving',called_at};
 }
-async function allocateToken(tx,cid,visitor,alias,idempotent,user){
+async function allocateToken(tx,cid,visitor,alias,idempotent,user,deferCall=false){
  const day=isoDay(),id=uuid(),time=now();
  // Read only active queue rows and any matching retry key in one indexed
  // clinic/day query. The clinic transaction still serializes all writers.
@@ -110,17 +110,18 @@ async function allocateToken(tx,cid,visitor,alias,idempotent,user){
  const current=rows.find(t=>t.status==='Serving');
  // A brand-new first token cannot have any notification subscriptions yet.
  // Save it directly as Serving instead of inserting then updating two collections.
- const immediate=!current&&!waiting.length;
+ const immediate=!deferCall&&!current&&!waiting.length;
  const token=await tx.insert('tokens',{id,clinic_id:cid,day,number,queue_order,visitor_key:visitor,alias,status:immediate?'Serving':'Waiting',active:true,created_at:time,...(immediate?{called_at:time}:{})});
  if(user)await audit(tx,user,cid,'token.create',String(token.number));
- const called=immediate?token:current?null:await callWaiting(tx,waiting[0],time);
+ const called=deferCall?null:immediate?token:current?null:await callWaiting(tx,waiting[0],time);
  return {...token,created:true,called};
 }
 async function makeToken(env,ctx,origin,cid,visitor,alias,idempotent=false,user=null){
  const db=env.DB;
  const result=await db.clinicTransaction(cid,async tx=>{
- if(user)await membership(tx,cid,user);else{if(!await entitled(tx,cid))throw fail(423,'Booking unavailable');const c=await tx.findOne('clinics',{id:cid});const availability=clinicAvailability(c);if(availability.bookingOpen===false)throw fail(409,availability.clinicStatus==='Break'?'Clinic is on a break. Please try again after the break.':'Clinic is closed. Please try again during opening hours.');}
- return allocateToken(tx,cid,visitor,alias,idempotent,user);
+ let deferCall=false;
+ if(user)await membership(tx,cid,user);else{if(!await entitled(tx,cid))throw fail(423,'Booking unavailable');const c=await tx.findOne('clinics',{id:cid});const availability=clinicAvailability(c);if(availability.bookingOpen===false)throw fail(409,'Clinic is closed. Please try again during opening hours.');deferCall=availability.clinicStatus==='Break';}
+ return allocateToken(tx,cid,visitor,alias,idempotent,user,deferCall);
  });
  if(result.called&&result.called.id!==result.id)await backgroundPush(ctx,notifyTurn(env,result.called,cid,origin));
  return result;
@@ -154,7 +155,7 @@ function clinicAvailability(c,nowMs=now()){
  const closed=!h.weekdays.includes(local.getUTCDay())||minute<apMinutes(h.start)||minute>=apMinutes(h.end);
  const onBreak=!closed&&h.breakStart&&minute>=apMinutes(h.breakStart)&&minute<apMinutes(h.breakEnd);
  const clinicStatus=closed?'Closed':onBreak?'Break':'Open';
- return {clinicStatus,bookingOpen:!h.autoPause||clinicStatus==='Open'};
+ return {clinicStatus,bookingOpen:!h.autoPause||clinicStatus!=='Closed'};
 }
 async function apSchedule(db,cid,c=null){const clinic=c??await db.findOne('clinics',{id:cid}),row=await db.findOne('platform_settings',{key:apConfigKey(cid)});return {...defaultAppointmentSchedule,...legacyHours(clinic?.timing),...(row?JSON.parse(row.value):{}),...(clinicHours(clinic)??{})}}
 async function apRead(db,cid,date){const row=await db.findOne('platform_settings',{key:apKey(cid,date)});return row?JSON.parse(row.value):[]}
