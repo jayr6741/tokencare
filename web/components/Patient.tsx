@@ -3,7 +3,7 @@ import {watchQueue,refreshQueue} from './live';
 import {PatientAppointments} from './Appointments';
 import {speakText,prepareVoice,stopVoice} from './voice';
 import {useEffect,useState,useRef} from 'react';
-import {api,post,Button,Icon,useLanguage,ApiError} from './common';
+import {api,post,Button,Icon,useLanguage,ApiError,ui} from './common';
 import {PATIENT_TEXT,PUSH_TEXT} from './copy';
 import type {PublicClinic,PublicToken} from './types';
 import type {Notify} from './common';
@@ -97,7 +97,8 @@ export default function Patient({clinicId,notify}:{clinicId:string;notify:Notify
    {pushError&&<p role="alert">{pushError}</p>}
   </>}
  </section>:null;
- const bookButton=<Button id="patient-book" kind="green full-btn patient-primary" disabled={busy} icon="plus" onClick={()=>void book()}>{token?l.again:l.get}</Button>;
+ const bookButton=<Button id="patient-book" kind="green full-btn patient-primary" disabled={busy||info?.bookingOpen===false} icon="plus" onClick={()=>void book()}>{token?l.again:l.get}</Button>;
+ const hoursNotice=info?.clinicStatus?<p className={'patient-hours-status '+(info.clinicStatus==='Open'?'is-open':'is-closed')} role="status"><strong>{ui(info.clinicStatus==='Break'?'Clinic on break':info.clinicStatus==='Open'?'Clinic open':'Clinic closed',lang)}</strong>{info.bookingOpen===false&&<span>{ui('New QR tokens are paused. You can still book an advance appointment.',lang)}</span>}</p>:null;
  const advance=<PatientAppointments key={clinicId} clinicId={clinicId} lang={lang} onTrack={id=>{track.current=id;setToken(null);setTracked(id);try{localStorage.setItem(key+':token',id)}catch{}}}/>;
  const top=<div className="patient-top"><div className="public-brand"><span className="patient-brand-mark" aria-hidden="true">✚</span><span>TokenCare</span></div><div className="lang-select" role="group" aria-label={l.lang}>{([['en','English'],['hi','हिन्दी'],['gu','ગુજરાતી']] as const).map(([k,label])=><button type="button" key={k} aria-pressed={lang===k} className={lang===k?'selected':''} onClick={()=>changeLang(k)}>{label}</button>)}</div></div>;
  if(error)return <main className="public-page">{top}<div className="card lock-card"><div className="lock-mark"><Icon name="lock"/></div><h1>{l.offline}</h1><p>{l.contact}</p><Button kind="green full-btn" icon="refresh" onClick={()=>void refresh()}>{l.retry}</Button><Button kind="secondary full-btn" icon="speaker" onClick={listen}>{l.help}</Button></div></main>;
@@ -109,7 +110,7 @@ export default function Patient({clinicId,notify}:{clinicId:string;notify:Notify
  if(token)return <main className="public-page patient-ticket-view">
   {top}
   {reconnectNotice}
-  <header className="ticket-clinic"><h1>{info.name}</h1><p>{info.doctor} · {info.timing}</p></header>
+  <header className="ticket-clinic"><h1>{info.name}</h1><p>{info.doctor} · {info.timing}</p>{hoursNotice}</header>
   <section className={'ticket-hero '+(token.status==='Serving'?'ticket-serving':token.status==='Missed'?'ticket-missed':'')} aria-label={l.your}>
    <span className="ticket-label">{l.your}</span>
    <strong className="ticket-number">#{token.number}</strong>
@@ -143,7 +144,7 @@ export default function Patient({clinicId,notify}:{clinicId:string;notify:Notify
   </dialog>
   <style>{ticketCSS}</style>
  </main>;
- return <main className="public-page">{top}{reconnectNotice}<div className="patient-clinic"><span className="tag">{l.booking}</span><h1>{info.name}</h1><p>{info.doctor} · {info.timing}</p></div><div className="now-card" aria-live="polite"><div><div className="now-label">{l.now}</div><div className="now-number">{info.nowServing==null?'—':'#'+info.nowServing}</div>{info.nowServing==null&&<p className="now-caption">{l.noCurrent}</p>}</div><div className="now-icon"><Icon name="queue"/></div></div>
+ return <main className="public-page">{top}{reconnectNotice}<div className="patient-clinic"><span className="tag">{l.booking}</span><h1>{info.name}</h1><p>{info.doctor} · {info.timing}</p>{hoursNotice}</div><div className="now-card" aria-live="polite"><div><div className="now-label">{l.now}</div><div className="now-number">{info.nowServing==null?'—':'#'+info.nowServing}</div>{info.nowServing==null&&<p className="now-caption">{l.noCurrent}</p>}</div><div className="now-icon"><Icon name="queue"/></div></div>
  <div className="card patient-start"><h2>{l.noToken}</h2><p>{l.noLogin}</p>{bookButton}<div className="patient-steps">{[['plus',l.step1],['history',l.step2],['check',l.step3]].map(([i,label],n)=><div key={i}><div className="step-icon"><Icon name={i}/></div><b>{n+1}. {label}</b></div>)}</div></div>
  {advance}
  {shortcut('page')}

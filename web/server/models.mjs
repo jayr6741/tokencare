@@ -9,7 +9,7 @@ const schema=(fields,indexes)=>({fields,indexes});
 const unique=(key,extra={})=>[key,{unique:true,...extra}];
 const plain=(key)=>[key,{}];
 export const definitions={
- clinics:schema({id:str(),name:str(),doctor:str(),timing:str(true,{default:'10:00 AM – 1:00 PM'}),duration:num(true,{default:7}),timezone:str(true,{default:'Asia/Kolkata'}),status:status(['Active','Suspended'],'Active'),created_at:num(),revision:num(true,{default:0})},[unique({id:1})]),
+ clinics:schema({id:str(),name:str(),doctor:str(),timing:str(true,{default:'10:00 AM – 1:00 PM'}),duration:num(true,{default:7}),timezone:str(true,{default:'Asia/Kolkata'}),schedule_hours:nullableStr,status:status(['Active','Suspended'],'Active'),created_at:num(),revision:num(true,{default:0})},[unique({id:1})]),
  members:schema({clinic_id:str(),email:str(),user_id:nullableStr,role:status(['clinic','reception'],'reception'),created_at:num()},[unique({clinic_id:1,email:1}),plain({email:1,user_id:1})]),
  plans:schema({id:str(),name:str(),price:num(),description:str(),enabled:num(true,{default:1}),created_at:num()},[unique({id:1})]),
  orders:schema({id:str(),provider_order:str(),clinic_id:str(),plan_id:str(),plan_name:str(),period:status(['monthly','yearly','3 months','6 months','12 months']),mode:status(['test','live']),amount:num(),status:status(['Created','Paid','Refunded'],'Created'),payment_id:nullableStr,created_at:num(),paid_at:nullableNum,expires_at:nullableNum},[unique({id:1}),unique({provider_order:1}),unique({payment_id:1},{partialFilterExpression:{payment_id:{$type:'string'}}}),plain({clinic_id:1,mode:1,status:1,expires_at:-1})]),

@@ -2,11 +2,12 @@
 import {useEffect,useRef,useState} from 'react';
 import {api,post,patch,Button,Badge,Form,Heading,Icon,ui} from './common';
 import {refreshQueue} from './live';
-import type {Clinic,Lang} from './types';
+import {HoursFields,readHours} from './ClinicHours';
+import type {Clinic,Lang,ClinicHours} from './types';
 import type {Notify} from './common';
 
 type Appointment={id:string;date:string;time:string;minutes:number;status:'Confirmed'|'Checked in'|'Cancelled';name?:string;tokenId:string;tokenNumber:number};
-type Schedule={enabled:boolean;start:string;end:string;minutes:number;weekdays:number[]};
+type Schedule=ClinicHours&{enabled:boolean;minutes:number};
 type Availability={enabled:boolean;days:{date:string;slots:string[]}[]};
 type StaffAppointments={schedule:Schedule;dates:string[];appointments:Appointment[]};
 const label=(s:string,lang:Lang)=>ui(s,lang);
@@ -61,9 +62,11 @@ export function ClinicAppointments({clinic,lang,notify}:{clinic:Clinic;lang:Lang
  <Heading title="Advance appointments" description="View scheduled patients and activate their reserved tokens when they arrive." lang={lang} action={<Button kind="secondary" icon="refresh" onClick={()=>void load()}>{t('Refresh')}</Button>}/>
  {error&&<p className="auth-error" role="alert">{error}</p>}
  {data&&<><section className="card appointment-config"><div className="row"><div><h2>{t('Appointment schedule')}</h2><p>{data.schedule.enabled?timeText(data.schedule.start,lang)+' – '+timeText(data.schedule.end,lang)+' · '+data.schedule.minutes+' min':t('Advance booking is disabled')}</p></div>{owner&&<Button kind="secondary" onClick={()=>setEditing(v=>!v)}>{t(editing?'Close':'Edit schedule')}</Button>}</div>
- {owner&&editing&&<Form submit={t('Save schedule')} onSubmit={async v=>{await patch(base+'/schedule',{enabled:v.enabled==='yes',start:v.start,end:v.end,minutes:Number(v.minutes),weekdays:Array.from({length:7},(_,i)=>i).filter(i=>v['day'+i]==='yes')});setEditing(false);notify(t('Appointment schedule saved'));await load()}}>
- <label className="appointment-check"><input type="checkbox" name="enabled" value="yes" defaultChecked={data.schedule.enabled}/>{t('Enable advance appointments')}</label><div className="fields"><label>{t('Opening time')}<input type="time" name="start" required defaultValue={data.schedule.start}/></label><label>{t('Closing time')}<input type="time" name="end" required defaultValue={data.schedule.end}/></label><label>{t('Slot duration')}<select name="minutes" defaultValue={data.schedule.minutes}>{[5,10,15,20,30,45,60].map(n=><option key={n} value={n}>{n} min</option>)}</select></label></div>
- <label>{t('Working days')}</label><div className="appointment-days">{['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((d,i)=><label key={d}><input type="checkbox" name={'day'+i} value="yes" defaultChecked={data.schedule.weekdays.includes(i)}/>{t(d)}</label>)}</div><p className="notice">{t('Patients can book tomorrow or the day after tomorrow. Existing appointments are retained when the schedule changes.')}</p></Form>}
+ {owner&&editing&&<Form submit={t('Save schedule')} onSubmit={async v=>{await patch(base+'/schedule',{...readHours(v,data.schedule.autoPause),enabled:v.enabled==='yes',minutes:Number(v.minutes)});setEditing(false);notify(t('Appointment schedule saved'));await load()}}>
+ <label className="appointment-check"><input type="checkbox" name="enabled" value="yes" defaultChecked={data.schedule.enabled}/>{t('Enable advance appointments')}</label>
+ <HoursFields hours={data.schedule} lang={lang}/>
+ <label>{t('Slot duration')}<select name="minutes" defaultValue={data.schedule.minutes}>{[5,10,15,20,30,45,60].map(n=><option key={n} value={n}>{n} min</option>)}</select></label>
+ <p className="notice">{t('Patients can book tomorrow or the day after tomorrow. Existing appointments are retained when the schedule changes.')}</p></Form>}
  </section>
  <div className="appointment-dates staff-dates">{data.dates.map((d,i)=><button key={d} className={date===d?'selected':''} aria-pressed={date===d} onClick={()=>setDate(d)}><strong>{i===0?t('Today'):dateText(d,lang)}</strong><small>{data.appointments.filter(x=>x.date===d&&x.status==='Confirmed').length} {t('confirmed')}</small></button>)}</div>
  <section className="card"><h2>{t('Appointment list')} · {records.length}</h2>{records.length===0?<p>{t('No appointments for this date.')}</p>:<div className="appointment-list">{records.map(a=><article className="appointment-row" key={a.id}><div className="appointment-slot-time"><b>{timeText(a.time,lang)}</b><small>{a.minutes} min</small></div><div className="appointment-person"><strong>{a.name}</strong><span>#{a.tokenNumber} · <Badge value={a.status} lang={lang}/></span></div>{a.status==='Confirmed'&&<div className="appointment-actions">{date===data.dates[0]&&<Button kind="green small" disabled={busy} onClick={()=>void decision(a,'check-in')}>{t('Check in')}</Button>}<Button kind="secondary small" disabled={busy} onClick={()=>void decision(a,'cancel')}>{t('Cancel')}</Button></div>}</article>)}</div>}</section>

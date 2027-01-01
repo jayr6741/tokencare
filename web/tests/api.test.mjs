@@ -545,3 +545,35 @@ test('advance appointment reserves token immediately, prevents overlapping slots
  assert.equal((await check()).status,200);
  assert.equal((await DB.findOne('tokens',{id:a.tokenId})).status,'Serving');
 });
+
+test('clinic hours: break-aware slots, automatic QR pause, existing token tracking and owner-only setup',async t=>{
+ const doc={id:'hours-doc',email:'hours-doc@example.com'},staff={id:'hours-staff',email:'hours-staff@example.com'};
+ const c=await call('/api/clinics',{method:'POST',user:doc,body:{name:'Hours clinic',doctor:'Dr Hours'}});
+ assert.equal(c.status,201);const id=c.json.id,base='/api/clinic/'+id,pub='/api/public/clinics/'+id;
+ await DB.update('clinic_trials',{clinic_id:id},{$set:{expires_at:Date.now()+7*86400000}});
+ await DB.insert('members',{clinic_id:id,email:staff.email,user_id:staff.id,role:'reception',created_at:Date.now()});
+ const token=await call(pub+'/tokens',{method:'POST',body:{visitor:randomUUID()}});assert.equal(token.status,201);
+ const schedule={enabled:true,start:'10:00',end:'17:00',minutes:15,weekdays:[0,1,2,3,4,5,6]};
+ assert.equal((await call(base+'/appointments/schedule',{method:'PATCH',user:doc,body:schedule})).status,200);
+ const hours={start:'10:00',end:'17:00',breakStart:'11:00',breakEnd:'12:00',weekdays:schedule.weekdays,autoPause:true};
+ const patchHours=(h,user=doc)=>call(base+'/settings',{method:'PATCH',user,body:{name:'Hours clinic',doctor:'Dr Hours',duration:7,hours:h}});
+ assert.equal((await patchHours(hours,staff)).status,403);
+ assert.equal((await patchHours({...hours,breakStart:'09:00'})).status,400);
+ assert.equal((await patchHours({...hours,breakEnd:null})).status,400);
+ assert.equal((await patchHours(hours)).status,200);
+ const settings=await call(base+'/settings',{user:doc});assert.deepEqual(settings.json.hours,hours);
+ const slots=await call(pub+'/appointments');assert.ok(slots.json.days[0].slots.includes('10:45'));assert.ok(slots.json.days[0].slots.includes('12:00'));assert.ok(!slots.json.days[0].slots.includes('11:00'));assert.ok(!slots.json.days[0].slots.includes('11:45'));
+ const bad=await call(pub+'/appointments',{method:'POST',body:{date:slots.json.days[0].date,time:'11:15',name:'Break patient',requestId:randomUUID()}});assert.equal(bad.status,409);
+ const actualDay=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+ const clock=t.mock.method(Date,'now',()=>Date.parse(actualDay+'T11:30:00+05:30'));
+ try{
+  const status=await call(pub);assert.equal(status.json.clinicStatus,'Break');assert.equal(status.json.bookingOpen,false);
+  assert.equal((await call(pub+'/tokens',{method:'POST',body:{visitor:randomUUID()}})).status,409);
+  assert.equal((await call('/api/public/tokens/'+token.json.id)).status,200);
+  assert.equal((await call(base+'/queue',{method:'POST',user:staff,body:{alias:'Staff patient',requestId:randomUUID()}})).status,201);
+  assert.equal((await patchHours({...hours,autoPause:false})).status,200);
+  assert.equal((await call(pub)).json.bookingOpen,true);
+  assert.equal((await call(pub+'/tokens',{method:'POST',body:{visitor:randomUUID()}})).status,201);
+ }finally{clock.mock.restore()}
+ const synced=await call(base+'/appointments',{user:doc});assert.equal(synced.json.schedule.breakStart,'11:00');assert.equal(synced.json.schedule.breakEnd,'12:00');
+});

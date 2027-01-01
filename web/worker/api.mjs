@@ -80,7 +80,7 @@ async function queue(db,cid){
  const rows=await db.find('tokens',{clinic_id:cid,day:isoDay(),status:{$ne:'Reserved'}},{number:1});
  return [...rows.filter(t=>t.status==='Serving'),...orderWaiting(rows),...rows.filter(t=>!['Serving','Waiting'].includes(t.status))].map(({id,number,alias,status,created_at,called_at,completed_at})=>({id,number,alias,status,created_at,called_at,completed_at}));
 }
-async function publicStatus(db,c,rows){const records=rows??await queue(db,c.id);const serving=records.find(t=>t.status==='Serving');return {id:c.id,name:c.name,doctor:c.doctor,timing:c.timing,duration:c.duration,nowServing:serving?.number??null,waiting:records.filter(t=>t.status==='Waiting').length}}
+async function publicStatus(db,c,rows){const records=rows??await queue(db,c.id);const serving=records.find(t=>t.status==='Serving');return {id:c.id,name:c.name,doctor:c.doctor,timing:c.timing,duration:c.duration,nowServing:serving?.number??null,waiting:records.filter(t=>t.status==='Waiting').length,...clinicAvailability(c)}}
 async function tokenStatus(db,c,t,rows){
  const records=rows??await queue(db,c.id),current=records.find(x=>x.status==='Serving'),latest=records.find(x=>x.id===t.id);
  const status=t.day!==isoDay()&&['Waiting','Serving','Missed'].includes(t.status)?'Expired':latest?.status??t.status;
@@ -119,7 +119,7 @@ async function allocateToken(tx,cid,visitor,alias,idempotent,user){
 async function makeToken(env,ctx,origin,cid,visitor,alias,idempotent=false,user=null){
  const db=env.DB;
  const result=await db.clinicTransaction(cid,async tx=>{
- if(user)await membership(tx,cid,user);else if(!await entitled(tx,cid))throw fail(423,'Booking unavailable');
+ if(user)await membership(tx,cid,user);else{if(!await entitled(tx,cid))throw fail(423,'Booking unavailable');const c=await tx.findOne('clinics',{id:cid});const availability=clinicAvailability(c);if(availability.bookingOpen===false)throw fail(409,availability.clinicStatus==='Break'?'Clinic is on a break. Please try again after the break.':'Clinic is closed. Please try again during opening hours.');}
  return allocateToken(tx,cid,visitor,alias,idempotent,user);
  });
  if(result.called&&result.called.id!==result.id)await backgroundPush(ctx,notifyTurn(env,result.called,cid,origin));
@@ -134,14 +134,35 @@ const apConfigKey=cid=>'appointment-schedule:'+cid;
 const apMinutes=v=>typeof v==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v)?Number(v.slice(0,2))*60+Number(v.slice(3)):NaN;
 const apTime=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
 const apStamp=(date,time)=>Date.parse(date+'T'+time+':00+05:30');
-const defaultAppointmentSchedule={enabled:false,start:'10:00',end:'13:00',minutes:15,weekdays:[0,1,2,3,4,5,6]};
-async function apSchedule(db,cid){const row=await db.findOne('platform_settings',{key:apConfigKey(cid)});return row?JSON.parse(row.value):{...defaultAppointmentSchedule}}
+const defaultAppointmentSchedule={enabled:false,start:'10:00',end:'13:00',minutes:15,weekdays:[0,1,2,3,4,5,6],breakStart:null,breakEnd:null,autoPause:false};
+function clinicHours(c){try{return c?.schedule_hours?JSON.parse(c.schedule_hours):null}catch{return null}}
+function legacyHours(timing){
+ const times=[...String(timing||'').matchAll(/(\d{1,2}):([0-5]\d)\s*(AM|PM)/gi)].map(m=>Number(m[1])%12*60+Number(m[2])+(m[3].toUpperCase()==='PM'?720:0));
+ return times.length===2&&times[0]<times[1]?{start:apTime(times[0]),end:apTime(times[1])}:{};
+}
+function validateHours(b){
+ const start=apMinutes(b.start),end=apMinutes(b.end),breakStart=b.breakStart||null,breakEnd=b.breakEnd||null;
+ if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start||!Array.isArray(b.weekdays)||!b.weekdays.length||b.weekdays.some(v=>!Number.isInteger(v)||v<0||v>6)||typeof b.autoPause!=='boolean')throw fail(400,'Choose valid opening and closing times and working days');
+ if(breakStart!==null||breakEnd!==null){const a=apMinutes(breakStart),z=apMinutes(breakEnd);if(!Number.isFinite(a)||!Number.isFinite(z)||a<start||z>end||a>=z||a===start&&z===end)throw fail(400,'Break must be inside clinic hours and end after it starts');}
+ return {start:b.start,end:b.end,breakStart,breakEnd,weekdays:[...new Set(b.weekdays)].sort(),autoPause:b.autoPause};
+}
+const timeLabel=t=>{const n=apMinutes(t),h=Math.floor(n/60);return (h%12||12)+':'+String(n%60).padStart(2,'0')+' '+(h<12?'AM':'PM')};
+function hoursLabel(h){return timeLabel(h.start)+' – '+timeLabel(h.end)+(h.breakStart?' · Break '+timeLabel(h.breakStart)+' – '+timeLabel(h.breakEnd):'')}
+function clinicAvailability(c,nowMs=now()){
+ const h=clinicHours(c);if(!h)return {};
+ const local=new Date(nowMs+330*60000),minute=local.getUTCHours()*60+local.getUTCMinutes();
+ const closed=!h.weekdays.includes(local.getUTCDay())||minute<apMinutes(h.start)||minute>=apMinutes(h.end);
+ const onBreak=!closed&&h.breakStart&&minute>=apMinutes(h.breakStart)&&minute<apMinutes(h.breakEnd);
+ const clinicStatus=closed?'Closed':onBreak?'Break':'Open';
+ return {clinicStatus,bookingOpen:!h.autoPause||clinicStatus==='Open'};
+}
+async function apSchedule(db,cid,c=null){const clinic=c??await db.findOne('clinics',{id:cid}),row=await db.findOne('platform_settings',{key:apConfigKey(cid)});return {...defaultAppointmentSchedule,...legacyHours(clinic?.timing),...(row?JSON.parse(row.value):{}),...(clinicHours(clinic)??{})}}
 async function apRead(db,cid,date){const row=await db.findOne('platform_settings',{key:apKey(cid,date)});return row?JSON.parse(row.value):[]}
 async function apWrite(db,cid,date,rows){await db.update('platform_settings',{key:apKey(cid,date)},{$set:{value:JSON.stringify(rows),updated_at:now()}},{upsert:true})}
 function apValidateSchedule(b){
- const start=apMinutes(b.start),end=apMinutes(b.end),minutes=b.minutes;
- if(typeof b.enabled!=='boolean'||!Number.isFinite(start)||!Number.isFinite(end)||![5,10,15,20,30,45,60].includes(minutes)||end-start<minutes||!Array.isArray(b.weekdays)||!b.weekdays.length||b.weekdays.some(v=>!Number.isInteger(v)||v<0||v>6))throw fail(400,'Choose valid opening hours, slot duration and weekdays');
- return {enabled:b.enabled,start:b.start,end:b.end,minutes,weekdays:[...new Set(b.weekdays)].sort()};
+ const hours=validateHours(b),minutes=b.minutes;
+ if(typeof b.enabled!=='boolean'||![5,10,15,20,30,45,60].includes(minutes)||apMinutes(hours.end)-apMinutes(hours.start)<minutes)throw fail(400,'Choose valid opening hours, slot duration and weekdays');
+ return {...hours,enabled:b.enabled,minutes};
 }
 function apSlots(schedule,date,records,sub){
  if(!schedule.enabled||!schedule.weekdays.includes(new Date(date+'T00:00:00Z').getUTCDay()))return [];
@@ -149,6 +170,7 @@ function apSlots(schedule,date,records,sub){
  for(let i=apMinutes(schedule.start);i+schedule.minutes<=apMinutes(schedule.end);i+=schedule.minutes){
   const time=apTime(i),stamp=apStamp(date,time);
   if(stamp<=now()||sub?.expiresAt!=null&&stamp+schedule.minutes*60000>sub.expiresAt)continue;
+  if(schedule.breakStart&&i<apMinutes(schedule.breakEnd)&&i+schedule.minutes>apMinutes(schedule.breakStart))continue;
   // A changed schedule must not overlap previously reserved appointment windows.
   if(records.some(r=>r.status!=='Cancelled'&&i<apMinutes(r.time)+r.minutes&&i+schedule.minutes>apMinutes(r.time)))continue;
   slots.push(time);
@@ -298,8 +320,16 @@ if(action==='appointments'&&m==='GET'){
  return json({schedule,dates,appointments:lists.flat().sort((a,b)=>a.date.localeCompare(b.date)||a.time.localeCompare(b.time)).map(apStaff)});
 }
 if(action==='appointments/schedule'&&m==='PATCH'){
- const {u}=await member(req,env,cid,['clinic']);const schedule=apValidateSchedule(await body(req));
- await db.clinicTransaction(cid,async tx=>{await membership(tx,cid,u,['clinic']);await tx.update('platform_settings',{key:apConfigKey(cid)},{$set:{value:JSON.stringify(schedule),updated_at:now()}},{upsert:true});await audit(tx,u,cid,'appointment.schedule')});
+ const {u}=await member(req,env,cid,['clinic']);const b=await body(req);
+ const schedule=await db.clinicTransaction(cid,async tx=>{
+  const {clinic}=await membership(tx,cid,u,['clinic']);const previous=await apSchedule(tx,cid,clinic);
+  const schedule=apValidateSchedule({...previous,...b,autoPause:previous.autoPause});
+  const {enabled,minutes,...hours}=schedule;
+  await tx.update('platform_settings',{key:apConfigKey(cid)},{$set:{value:JSON.stringify(schedule),updated_at:now()}},{upsert:true});
+  // Existing clinics only opt into automatic QR pauses through Clinic settings.
+  await tx.update('clinics',{id:cid},{$set:{timing:hoursLabel(hours),...(clinicHours(clinic)?{schedule_hours:JSON.stringify(hours)}:{})}});
+  await audit(tx,u,cid,'appointment.schedule');return schedule;
+ });
  return json({schedule});
 }
 if((match=action.match(/^appointments\/(\d{4}-\d{2}-\d{2})\/([a-f0-9-]{36})\/(check-in|cancel)$/))&&m==='POST'){
@@ -384,7 +414,27 @@ if(action==='staff'&&m==='GET'){await member(req,env,cid,['clinic']);return json
 if(action==='staff'&&m==='POST'){const {u}=await member(req,env,cid,['clinic']);const b=await body(req),mail=email(b.email);if(!isEmail(mail)||b.role!=='reception')throw fail(400,'Invalid email or role');const code=await db.clinicTransaction(cid,async tx=>{await membership(tx,cid,u,['clinic']);if(await tx.findOne('members',{clinic_id:cid,email:mail}))throw fail(409,'Member already exists');await tx.insert('members',{clinic_id:cid,email:mail,role:'reception',created_at:now()});const code=await inviteStatement(tx,cid,mail);await audit(tx,u,cid,'staff.add',b.role);return code});return json({ok:true,inviteCode:code},201)}
 if(action==='staff/invite'&&m==='POST'){const {u}=await member(req,env,cid,['clinic']);const b=await body(req),mail=email(b.email);const code=await db.clinicTransaction(cid,async tx=>{await membership(tx,cid,u,['clinic']);if(!await tx.findOne('members',{clinic_id:cid,email:mail,user_id:null,role:'reception'}))throw fail(409,'No pending staff invitation');const code=await inviteStatement(tx,cid,mail);await audit(tx,u,cid,'staff.invite.rotate');return code});return json({inviteCode:code})}
 if(action==='staff/remove'&&m==='POST'){const {u}=await member(req,env,cid,['clinic']);const b=await body(req),mail=email(b.email);await db.clinicTransaction(cid,async tx=>{await membership(tx,cid,u,['clinic']);if(!await tx.findOne('members',{clinic_id:cid,email:mail,role:'reception'}))throw fail(403,'Only receptionist memberships can be removed');await tx.remove('members',{clinic_id:cid,email:mail,role:'reception'});await tx.remove('staff_invites',{clinic_id:cid,email:mail});await audit(tx,u,cid,'staff.remove')});return json({ok:true})}
-if(action==='settings'&&m==='PATCH'){const {u}=await member(req,env,cid,['clinic']);const b=await body(req),duration=Number(b.duration);if(!Number.isInteger(duration)||duration<1||duration>120)throw fail(400,'Invalid consultation duration');const data={name:clean(b.name),doctor:clean(b.doctor),timing:clean(b.timing,120),duration};await db.clinicTransaction(cid,async tx=>{await membership(tx,cid,u,['clinic']);await tx.update('clinics',{id:cid},{$set:data});await audit(tx,u,cid,'settings.update')});return json({ok:true})}
+if(action==='settings'&&m==='GET'){
+ const {clinic}=await member(req,env,cid,['clinic']);const {enabled,minutes,...hours}=await apSchedule(db,cid,clinic);
+ return json({hours,configured:!!clinicHours(clinic),appointmentEnabled:enabled,slotMinutes:minutes});
+}
+if(action==='settings'&&m==='PATCH'){
+ const {u}=await member(req,env,cid,['clinic']);const b=await body(req),duration=Number(b.duration);
+ if(!Number.isInteger(duration)||duration<1||duration>120)throw fail(400,'Invalid consultation duration');
+ const data={name:clean(b.name),doctor:clean(b.doctor),duration};
+ await db.clinicTransaction(cid,async tx=>{
+  const {clinic}=await membership(tx,cid,u,['clinic']);
+  if(b.hours!==undefined){
+   if(!b.hours||typeof b.hours!=='object')throw fail(400,'Invalid clinic hours');
+   const hours=validateHours(b.hours),previous=await apSchedule(tx,cid,clinic);
+   if(previous.enabled&&apMinutes(hours.end)-apMinutes(hours.start)<previous.minutes)throw fail(400,'Clinic hours must accommodate at least one appointment slot');
+   data.schedule_hours=JSON.stringify(hours);data.timing=hoursLabel(hours);
+   await tx.update('platform_settings',{key:apConfigKey(cid)},{$set:{value:JSON.stringify({...previous,...hours}),updated_at:now()}},{upsert:true});
+  }else{data.timing=clinicHours(clinic)?hoursLabel(clinicHours(clinic)):clean(b.timing,120);}
+  await tx.update('clinics',{id:cid},{$set:data});await audit(tx,u,cid,'settings.update');
+ });return json({ok:true})
+}
+
 
 throw fail(404,'Not found')}
 if(p==='/api/super/overview'&&m==='GET'){await superAuth(req,env);await seedPlans(db);const clinics=await db.find('clinics',{}, {created_at:-1});const ownerEmails=new Map();for(const member of await db.find('members',{role:'clinic'},{created_at:1,email:1})){if(!ownerEmails.has(member.clinic_id))ownerEmails.set(member.clinic_id,member.email)}const data=await Promise.all(clinics.map(async ({id,name,doctor,status,created_at})=>({id,name,doctor,ownerEmail:ownerEmails.get(id)??null,status,created_at,subscription:await subscription(db,id),trial:await trialInfo(db,id)})));const lookup=new Map(clinics.map(c=>[c.id,c.name]));const tx=(await db.find('orders',{}, {created_at:-1},200)).map(({provider_order,plan_name,period,mode,amount,status,created_at,paid_at,expires_at,clinic_id})=>({provider_order,plan_name,period,mode,amount,status,created_at,paid_at,expires_at,clinic:lookup.get(clinic_id)||'Unknown clinic'}));const revenue=await db.sum('orders',{mode:'live',status:'Paid'},'amount');return json({clinics:data,orders:tx,revenue,trialPolicy:await trialPolicy(db),plans:await db.find('plans',{id:{$in:termIds}})})}

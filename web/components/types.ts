@@ -7,7 +7,8 @@ export interface User{id:string;email:string;super:boolean;legacy?:boolean}
 export interface Session{user:User|null;clinics:Clinic[];legacySignedIn?:boolean}
 export interface Token{id:string;number:number;alias:string;status:string;created_at?:number;called_at?:number|null}
 export interface PublicToken{id:string;number:number;status:string;ahead:number;nowServing:number|null;clinic:string}
-export interface PublicClinic{id:string;name:string;doctor:string;timing:string;nowServing:number|null;waiting:number}
+export interface ClinicHours{start:string;end:string;breakStart:string|null;breakEnd:string|null;weekdays:number[];autoPause:boolean}
+export interface PublicClinic{clinicStatus?:'Open'|'Break'|'Closed';bookingOpen?:boolean;id:string;name:string;doctor:string;timing:string;nowServing:number|null;waiting:number}
 export interface Plan{id:string;name:string;price:number;description:string}
 export interface Order{provider_order:string;plan_name:string;amount:number;mode:string;status:string;expires_at:number|null;clinic?:string}
 export interface Billing{subscription:Subscription;paymentConfigured:boolean;mode:string|null;orders:Order[]}

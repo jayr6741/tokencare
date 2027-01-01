@@ -723,8 +723,12 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
         trailing: isIOSApp ? null : const Icon(Icons.open_in_new),
         onTap: isIOSApp ? null : () => openWeb(context, api, '/dashboard')),
       if (c.isOwner) ListTile(leading: const Icon(Icons.edit_outlined), title: const Text('Edit clinic details'), onTap: busy || error != null ? null : () async {
-        final update = await showDialog<Json>(context: context, builder: (_) => ClinicSettingsDialog(clinic: c));
-        if (update != null && mounted) await action(() => api.patch('$base/settings', update));
+        try {
+          final settings = await api.get('$base/settings');
+          if (!mounted) return;
+          final update = await showDialog<Json>(context: context, builder: (_) => ClinicSettingsDialog(clinic: c, settings: settings));
+          if (update != null && mounted) await action(() => api.patch('$base/settings', update));
+        } catch (e) { if (mounted) toast(context, message(e)); }
       }),
     ])),
     const SizedBox(height: 14),
@@ -785,30 +789,57 @@ class _TextEntryDialogState extends State<TextEntryDialog> {
 }
 
 class ClinicSettingsDialog extends StatefulWidget {
-  const ClinicSettingsDialog({super.key, required this.clinic});
+  const ClinicSettingsDialog({super.key, required this.clinic, required this.settings});
   final Membership clinic;
+  final Json settings;
   @override
   State<ClinicSettingsDialog> createState() => _ClinicSettingsDialogState();
 }
 class _ClinicSettingsDialogState extends State<ClinicSettingsDialog> {
   late final name = TextEditingController(text: widget.clinic.name);
   late final doctor = TextEditingController(text: widget.clinic.doctor);
-  late final hours = TextEditingController(text: widget.clinic.timing);
+  late final Json hours = object(widget.settings['hours']);
+  late String start = hours['start']?.toString() ?? '10:00';
+  late String end = hours['end']?.toString() ?? '13:00';
+  late String breakStart = hours['breakStart']?.toString() ?? '13:00';
+  late String breakEnd = hours['breakEnd']?.toString() ?? '14:00';
+  late bool hasBreak = hours['breakStart'] != null;
+  late bool autoPause = widget.settings['configured'] == true ? hours['autoPause'] == true : true;
+  late Set<int> weekdays = ((hours['weekdays'] as List?) ?? [0,1,2,3,4,5,6]).map((v) => (v as num).toInt()).toSet();
   final key = GlobalKey<FormState>();
+  int mins(String v) => int.parse(v.substring(0,2))*60+int.parse(v.substring(3));
   @override
-  void dispose() { name.dispose(); doctor.dispose(); hours.dispose(); super.dispose(); }
+  void dispose() { name.dispose(); doctor.dispose(); super.dispose(); }
+  Widget clock(String label,String value,ValueChanged<String> changed) => ListTile(
+    contentPadding: EdgeInsets.zero, title: Text(label), trailing: Text(value),
+    onTap: () async {
+      final m = mins(value);
+      final selected = await showTimePicker(context: context, initialTime: TimeOfDay(hour: m ~/ 60, minute: m % 60));
+      if (selected != null && mounted) setState(() => changed('${selected.hour.toString().padLeft(2,'0')}:${selected.minute.toString().padLeft(2,'0')}'));
+    });
+  void save() {
+    if (!key.currentState!.validate()) return;
+    if (mins(end)<=mins(start)||weekdays.isEmpty||hasBreak&&(mins(breakStart)<mins(start)||mins(breakEnd)>mins(end)||mins(breakStart)>=mins(breakEnd)||(breakStart==start&&breakEnd==end))) {
+      toast(context, 'Check the opening, closing and break times and working days.'); return;
+    }
+    Navigator.pop(context, {'name':name.text.trim(),'doctor':doctor.text.trim(),'duration':widget.clinic.duration,
+      'hours':{'start':start,'end':end,'breakStart':hasBreak?breakStart:null,'breakEnd':hasBreak?breakEnd:null,
+        'weekdays':weekdays.toList(),'autoPause':autoPause}});
+  }
   @override
-  Widget build(BuildContext context) => AlertDialog(scrollable: true, title: const Text('Edit clinic'),
-    content: SingleChildScrollView(child: Form(key: key, child: Column(mainAxisSize: MainAxisSize.min, children: [
-      for (final entry in [(name, 'Clinic name', 80), (doctor, 'Doctor name', 80), (hours, 'Session hours', 120)])
-        Padding(padding: const EdgeInsets.only(bottom: 10), child: TextFormField(controller: entry.$1,
-          maxLength: entry.$3, decoration: InputDecoration(labelText: entry.$2),
-          validator: (v) => v == null || v.trim().isEmpty ? 'Required' : null)),
-    ]))),
-    actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Back')),
-      FilledButton(onPressed: () { if (key.currentState!.validate()) Navigator.pop(context, {
-        'name': name.text.trim(), 'doctor': doctor.text.trim(), 'timing': hours.text.trim(), 'duration': widget.clinic.duration,
-      }); }, child: const Text('Save'))]);
+  Widget build(BuildContext context) => AlertDialog(scrollable: true, title: const Text('Clinic settings'),
+    content: Form(key:key, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      for (final entry in [(name,'Clinic name'),(doctor,'Doctor name')])
+        TextFormField(controller:entry.$1,maxLength:80,decoration:InputDecoration(labelText:entry.$2),validator:(v)=>v==null||v.trim().isEmpty?'Required':null),
+      const Text('Clinic hours (IST)',style:TextStyle(fontWeight:FontWeight.bold)),
+      clock('Opening time',start,(v)=>start=v),clock('Closing time',end,(v)=>end=v),
+      SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Clinic break'),value:hasBreak,onChanged:(v)=>setState(()=>hasBreak=v)),
+      if(hasBreak)...[clock('Break starts',breakStart,(v)=>breakStart=v),clock('Break ends',breakEnd,(v)=>breakEnd=v)],
+      const Text('Working days'),
+      Wrap(spacing:4,children:[for(var i=0;i<7;i++) FilterChip(label:Text(['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][i]),selected:weekdays.contains(i),onSelected:(v)=>setState(()=>v?weekdays.add(i):weekdays.remove(i)))]),
+      SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Pause QR tokens outside clinic hours'),value:autoPause,onChanged:(v)=>setState(()=>autoPause=v)),
+    ])),
+    actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Back')),FilledButton(onPressed:save,child:const Text('Save'))]);
 }
 
 class UsersPage extends StatefulWidget {
