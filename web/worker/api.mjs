@@ -77,7 +77,7 @@ const orderWaiting=rows=>rows.filter(t=>t.status==='Waiting').sort((a,b)=>positi
 const waitingRows=async(db,cid,day)=>orderWaiting(await db.find('tokens',{clinic_id:cid,day,status:'Waiting'}));
 const endPosition=(waiting,minimum=0)=>waiting.reduce((max,t)=>Math.max(max,position(t)),minimum)+1;
 async function queue(db,cid){
- const rows=await db.find('tokens',{clinic_id:cid,day:isoDay()},{number:1});
+ const rows=await db.find('tokens',{clinic_id:cid,day:isoDay(),status:{$ne:'Reserved'}},{number:1});
  return [...rows.filter(t=>t.status==='Serving'),...orderWaiting(rows),...rows.filter(t=>!['Serving','Waiting'].includes(t.status))].map(({id,number,alias,status,created_at,called_at,completed_at})=>({id,number,alias,status,created_at,called_at,completed_at}));
 }
 async function publicStatus(db,c,rows){const records=rows??await queue(db,c.id);const serving=records.find(t=>t.status==='Serving');return {id:c.id,name:c.name,doctor:c.doctor,timing:c.timing,duration:c.duration,nowServing:serving?.number??null,waiting:records.filter(t=>t.status==='Waiting').length}}
@@ -97,11 +97,8 @@ async function callWaiting(tx,next,time){
  await tx.update('patient_push',{token_id:next.id},{$set:{delivery_turn:called_at,sent_at:null,last_attempt_at:null}},{many:true});
  return {...next,status:'Serving',called_at};
 }
-async function makeToken(env,ctx,origin,cid,visitor,alias,idempotent=false,user=null){
- const db=env.DB;
- const result=await db.clinicTransaction(cid,async tx=>{
+async function allocateToken(tx,cid,visitor,alias,idempotent,user){
  const day=isoDay(),id=uuid(),time=now();
- if(user)await membership(tx,cid,user);else if(!await entitled(tx,cid,time))throw fail(423,'Booking unavailable');
  // Read only active queue rows and any matching retry key in one indexed
  // clinic/day query. The clinic transaction still serializes all writers.
  const rows=await tx.find('tokens',{clinic_id:cid,day,$or:[{visitor_key:visitor,...(idempotent?{}:{active:true})},{status:{$in:['Waiting','Serving']}}]},{number:-1});
@@ -118,9 +115,52 @@ async function makeToken(env,ctx,origin,cid,visitor,alias,idempotent=false,user=
  if(user)await audit(tx,user,cid,'token.create',String(token.number));
  const called=immediate?token:current?null:await callWaiting(tx,waiting[0],time);
  return {...token,created:true,called};
+}
+async function makeToken(env,ctx,origin,cid,visitor,alias,idempotent=false,user=null){
+ const db=env.DB;
+ const result=await db.clinicTransaction(cid,async tx=>{
+ if(user)await membership(tx,cid,user);else if(!await entitled(tx,cid))throw fail(423,'Booking unavailable');
+ return allocateToken(tx,cid,visitor,alias,idempotent,user);
  });
  if(result.called&&result.called.id!==result.id)await backgroundPush(ctx,notifyTurn(env,result.called,cid,origin));
  return result;
+}
+// Advance appointments use the existing indexed key-value store, one bounded
+// record per clinic and IST date. All writes serialize with queue mutations.
+const appointmentDate=(offset=0)=>new Date(Date.parse(isoDay()+'T00:00:00Z')+offset*DAY).toISOString().slice(0,10);
+const appointmentDates=()=>[appointmentDate(0),appointmentDate(1),appointmentDate(2)];
+const apKey=(cid,date)=>'appointments:'+cid+':'+date;
+const apConfigKey=cid=>'appointment-schedule:'+cid;
+const apMinutes=v=>typeof v==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v)?Number(v.slice(0,2))*60+Number(v.slice(3)):NaN;
+const apTime=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
+const apStamp=(date,time)=>Date.parse(date+'T'+time+':00+05:30');
+const defaultAppointmentSchedule={enabled:false,start:'10:00',end:'13:00',minutes:15,weekdays:[0,1,2,3,4,5,6]};
+async function apSchedule(db,cid){const row=await db.findOne('platform_settings',{key:apConfigKey(cid)});return row?JSON.parse(row.value):{...defaultAppointmentSchedule}}
+async function apRead(db,cid,date){const row=await db.findOne('platform_settings',{key:apKey(cid,date)});return row?JSON.parse(row.value):[]}
+async function apWrite(db,cid,date,rows){await db.update('platform_settings',{key:apKey(cid,date)},{$set:{value:JSON.stringify(rows),updated_at:now()}},{upsert:true})}
+function apValidateSchedule(b){
+ const start=apMinutes(b.start),end=apMinutes(b.end),minutes=b.minutes;
+ if(typeof b.enabled!=='boolean'||!Number.isFinite(start)||!Number.isFinite(end)||![5,10,15,20,30,45,60].includes(minutes)||end-start<minutes||!Array.isArray(b.weekdays)||!b.weekdays.length||b.weekdays.some(v=>!Number.isInteger(v)||v<0||v>6))throw fail(400,'Choose valid opening hours, slot duration and weekdays');
+ return {enabled:b.enabled,start:b.start,end:b.end,minutes,weekdays:[...new Set(b.weekdays)].sort()};
+}
+function apSlots(schedule,date,records,sub){
+ if(!schedule.enabled||!schedule.weekdays.includes(new Date(date+'T00:00:00Z').getUTCDay()))return [];
+ const slots=[];
+ for(let i=apMinutes(schedule.start);i+schedule.minutes<=apMinutes(schedule.end);i+=schedule.minutes){
+  const time=apTime(i),stamp=apStamp(date,time);
+  if(stamp<=now()||sub?.expiresAt!=null&&stamp+schedule.minutes*60000>sub.expiresAt)continue;
+  // A changed schedule must not overlap previously reserved appointment windows.
+  if(records.some(r=>r.status!=='Cancelled'&&i<apMinutes(r.time)+r.minutes&&i+schedule.minutes>apMinutes(r.time)))continue;
+  slots.push(time);
+ }
+ return slots;
+}
+const apPublic=r=>({id:r.id,date:r.date,time:r.time,minutes:r.minutes,status:r.status,tokenId:r.tokenId??null,tokenNumber:r.tokenNumber??null});
+const apStaff=r=>({...apPublic(r),name:r.name,createdAt:r.createdAt});
+async function publicAppointments(db,cid){
+ const batch={};await publicClinic(db,cid,batch);const schedule=await apSchedule(db,cid),sub=await batch.sub;
+ const days=await Promise.all(appointmentDates().slice(1).map(async date=>({date,slots:apSlots(schedule,date,await apRead(db,cid,date),sub)})));
+ return {enabled:schedule.enabled,days};
 }
 const hex=b=>Array.from(new Uint8Array(b)).map(x=>x.toString(16).padStart(2,'0')).join('');
 const fromHex=s=>Uint8Array.from(s.match(/.{1,2}/g)||[],x=>parseInt(x,16));
@@ -205,6 +245,44 @@ if(p==='/api/clinics'&&m==='POST'){const u=await clinicAuth(req,env);await limit
 const start=account?.trial_days?account.created_at:time;
 const days=account?.trial_days??(await trialPolicy(tx)).days;
 await tx.insert('clinics',{id:cid,name,doctor,created_at:time});await tx.insert('members',{clinic_id:cid,email:u.email,user_id:u.id,role:'clinic',created_at:time});await tx.insert('clinic_trials',{clinic_id:cid,granted_at:start,expires_at:start+days*DAY,updated_at:time});await audit(tx,u,cid,'trial.auto',String(days));await audit(tx,u,cid,'clinic.create')});return json({id:cid},201)}
+if((match=p.match(/^\/api\/public\/clinics\/([\w-]+)\/appointments$/))){
+ const cid=match[1];
+ if(m==='GET')return json(await publicAppointments(db,cid));
+ if(m==='POST'){
+  await publicClinic(db,cid);const b=await body(req),name=clean(b.name,50),date=b.date,time=b.time,requestId=b.requestId;
+  if(!appointmentDates().slice(1).includes(date)||!Number.isFinite(apMinutes(time))||typeof requestId!=='string'||!(/^[a-f0-9-]{36}$/i.test(requestId)))throw fail(400,'Select an available appointment date and time');
+  const ip=req.headers.get('cf-connecting-ip')||'unknown',rate=await hash((env.CONFIG_ENCRYPTION_KEY||'rate')+'|'+ip+'|'+cid);
+  await limited(db,'appointment:'+rate,10,60000);await limited(db,'appointment-clinic:'+cid,100,60000);
+  const record=await db.clinicTransaction(cid,async tx=>{
+   const batch={};await publicClinic(tx,cid,batch);
+   const records=await apRead(tx,cid,date),retry=records.find(r=>r.id===requestId);
+   if(retry){if(retry.time!==time||retry.name!==name)throw fail(409,'Booking request already used');return retry}
+   if(records.length>=500)throw fail(409,'Daily booking limit reached');
+   const schedule=await apSchedule(tx,cid);
+   if(!apSlots(schedule,date,records,await batch.sub).includes(time))throw fail(409,'This slot is no longer available. Please select another time.');
+   const last=await tx.findOne('tokens',{clinic_id:cid,day:date},{number:-1}),tokenNumber=(last?.number||0)+1,tokenId=uuid();
+   await tx.insert('tokens',{id:tokenId,clinic_id:cid,day:date,number:tokenNumber,visitor_key:'appointment:'+requestId,alias:name,status:'Reserved',active:false,created_at:now()});
+   const r={id:requestId,date,time,minutes:schedule.minutes,name,status:'Confirmed',createdAt:now(),tokenId,tokenNumber};
+   await apWrite(tx,cid,date,[...records,r]);return r;
+  });
+  return json({appointment:apPublic(record)},201);
+ }
+}
+if((match=p.match(/^\/api\/public\/clinics\/([\w-]+)\/appointments\/(\d{4}-\d{2}-\d{2})\/([a-f0-9-]{36})$/))&&['GET','DELETE'].includes(m)){
+ const [_,cid,date,id]=match;await publicClinic(db,cid);
+ if(!appointmentDates().includes(date))throw fail(404,'Appointment not found');
+ if(m==='DELETE'){
+  const record=await db.clinicTransaction(cid,async tx=>{
+   await publicClinic(tx,cid);const records=await apRead(tx,cid,date),r=records.find(x=>x.id===id);
+   if(!r)throw fail(404,'Appointment not found');
+   if(r.status==='Cancelled')return r;
+   if(r.status!=='Confirmed')throw fail(409,'Contact reception to cancel this token');
+   r.status='Cancelled';await tx.update('tokens',{id:r.tokenId,clinic_id:cid,day:date,status:'Reserved'},{$set:{status:'Cancelled',active:false,completed_at:now()}});await apWrite(tx,cid,date,records);return r;
+  });return json({appointment:apPublic(record)});
+ }
+ const record=(await apRead(db,cid,date)).find(r=>r.id===id);
+ if(!record)throw fail(404,'Appointment not found');return json({appointment:apPublic(record)});
+}
 if((match=p.match(/^\/api\/public\/clinics\/([\w-]+)$/))&&m==='GET'){const c=await publicClinic(db,match[1]);return json(await publicStatus(db,c))}
 if((match=p.match(/^\/api\/public\/clinics\/([\w-]+)\/tokens$/))&&m==='POST'){const cid=match[1],c=await publicClinic(db,cid),b=await body(req);const visitor=clean(b.visitor,100);if(!/^[a-f0-9-]{36}$/i.test(visitor))throw fail(400,'Invalid booking session');const ip=req.headers.get('cf-connecting-ip')||'unknown';const key=await hash((env.CONFIG_ENCRYPTION_KEY||'rate')+'|'+ip+'|'+cid);await limited(db,'book:'+key,20,60000);await limited(db,'clinic:'+cid,300,60000);const t=await makeToken(env,ctx,url.origin,cid,await hash(visitor),'Walk-in visitor');return json(await tokenStatus(db,c,t),201)}
 if((match=p.match(/^\/api\/public\/tokens\/([\w-]+)\/push-key$/))&&m==='GET'){const t=await db.findOne('tokens',{id:match[1]});if(!t||t.day!==isoDay()||!['Waiting','Serving','Missed'].includes(t.status))throw fail(404,'Active token not found');await publicClinic(db,t.clinic_id);return json({publicKey:(await vapidKeys(env)).publicKey})}
@@ -213,6 +291,40 @@ if((match=p.match(/^\/api\/public\/tokens\/([\w-]+)\/push$/))&&m==='DELETE'){con
 if((match=p.match(/^\/api\/public\/tokens\/([\w-]+)$/))&&m==='GET'){const t=await db.findOne('tokens',{id:match[1]});if(!t)throw fail(404,'Token not found');const c=await publicClinic(db,t.clinic_id);return json(await tokenStatus(db,c,t))}
 if((match=p.match(/^\/api\/clinic\/([\w-]+)(?:\/(.*))?$/))){const cid=match[1],action=match[2]||'';
 if(action===''&&m==='GET'){const {clinic,sub}=await member(req,env,cid,undefined,false);return json({clinic:{id:clinic.id,name:clinic.name,doctor:clinic.doctor,timing:clinic.timing,duration:clinic.duration,status:clinic.status,role:clinic.role},subscription:sub})}
+if(action==='appointments'&&m==='GET'){
+ await member(req,env,cid);
+ const schedule=await apSchedule(db,cid),dates=appointmentDates();
+ const lists=await Promise.all(dates.map(date=>apRead(db,cid,date)));
+ return json({schedule,dates,appointments:lists.flat().sort((a,b)=>a.date.localeCompare(b.date)||a.time.localeCompare(b.time)).map(apStaff)});
+}
+if(action==='appointments/schedule'&&m==='PATCH'){
+ const {u}=await member(req,env,cid,['clinic']);const schedule=apValidateSchedule(await body(req));
+ await db.clinicTransaction(cid,async tx=>{await membership(tx,cid,u,['clinic']);await tx.update('platform_settings',{key:apConfigKey(cid)},{$set:{value:JSON.stringify(schedule),updated_at:now()}},{upsert:true});await audit(tx,u,cid,'appointment.schedule')});
+ return json({schedule});
+}
+if((match=action.match(/^appointments\/(\d{4}-\d{2}-\d{2})\/([a-f0-9-]{36})\/(check-in|cancel)$/))&&m==='POST'){
+ const {u}=await member(req,env,cid),[_,date,id,decision]=match;
+ if(!appointmentDates().includes(date)||decision==='check-in'&&date!==appointmentDate())throw fail(409,'Check-in is available only on the appointment date');
+ const result=await db.clinicTransaction(cid,async tx=>{
+  await membership(tx,cid,u);
+  const records=await apRead(tx,cid,date),record=records.find(r=>r.id===id);
+  if(!record)throw fail(404,'Appointment not found');
+  if(decision==='check-in'&&record.status==='Checked in')return {record,called:null};
+  if(record.status!=='Confirmed')throw fail(409,'Appointment is no longer confirmed');
+  if(decision==='cancel'){record.status='Cancelled';await tx.update('tokens',{id:record.tokenId,clinic_id:cid,day:date,status:'Reserved'},{$set:{status:'Cancelled',active:false,completed_at:now()}});await apWrite(tx,cid,date,records);await audit(tx,u,cid,'appointment.cancel',id);return {record,called:null}}
+  const token=await tx.findOne('tokens',{id:record.tokenId,clinic_id:cid,day:date,status:'Reserved'});
+  if(!token)throw fail(409,'Reserved token not found');
+  const rows=await tx.find('tokens',{clinic_id:cid,day:date,status:{$in:['Waiting','Serving']}},{number:1}),waiting=orderWaiting(rows),current=rows.find(t=>t.status==='Serving'),time=now();
+  const immediate=!current&&!waiting.length;
+  await tx.update('tokens',{id:token.id,status:'Reserved'},{$set:{status:immediate?'Serving':'Waiting',active:true,queue_order:endPosition(waiting,token.number-1),...(immediate?{called_at:time}:{})}});
+  const called=!current&&!immediate?await callWaiting(tx,waiting[0],time):null;
+  record.status='Checked in';
+  await apWrite(tx,cid,date,records);await audit(tx,u,cid,'appointment.check-in',id);
+  return {record,called:immediate?{...token,status:'Serving',called_at:time}:called};
+ });
+ if(result.called)await backgroundPush(ctx,notifyTurn(env,result.called,cid,url.origin));
+ return json({appointment:apStaff(result.record)});
+}
 if(action==='trial-extension'&&m==='POST'){
  const u=await clinicAuth(req,env),b=await body(req);
  await membership(db,cid,u,['clinic'],false);

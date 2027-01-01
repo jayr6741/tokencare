@@ -588,6 +588,16 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver {
           decoration: BoxDecoration(color: const Color(0xffe2f4ee), borderRadius: BorderRadius.circular(30)),
           child: Text(error == null ? 'Live' : 'Sync paused', style: TextStyle(color: error == null ? teal : muted, fontWeight: FontWeight.w700, fontSize: 12))),
       ]),
+      const SizedBox(height: 12),
+      OutlinedButton.icon(
+        onPressed: clinic == null ? null : () async {
+          await Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => AdvanceAppointmentsPage(api: api, membership: clinic!)));
+          if (mounted) unawaited(refresh());
+        },
+        icon: const Icon(Icons.event_available_outlined),
+        label: const Text('Advance appointments'),
+      ),
       if (assistant) ...[
         const SizedBox(height: 12),
         Card(color: const Color(0xffeaf6f3), child: Padding(padding: const EdgeInsets.all(16), child:
@@ -910,4 +920,87 @@ class _TrialExtensionDialogState extends State<TrialExtensionDialog> {
       FilledButton(onPressed: () => Navigator.pop(context, reason.text.trim()), child: const Text('Send request')),
     ],
   );
+}
+
+
+class AdvanceAppointmentsPage extends StatefulWidget {
+  const AdvanceAppointmentsPage({super.key, required this.api, required this.membership});
+  final ClinicApi api;
+  final Membership membership;
+  @override
+  State<AdvanceAppointmentsPage> createState() => _AdvanceAppointmentsPageState();
+}
+class _AdvanceAppointmentsPageState extends State<AdvanceAppointmentsPage> {
+  List<String> dates = [];
+  List<Json> appointments = [];
+  String? selected, error;
+  bool busy = false;
+  Timer? timer;
+  String get base => widget.api.clinicPath(widget.membership.id);
+  @override
+  void initState() {
+    super.initState();
+    unawaited(load());
+    timer = Timer.periodic(const Duration(seconds: 15), (_) => unawaited(load()));
+  }
+  @override
+  void dispose() { timer?.cancel(); super.dispose(); }
+  Future<void> load() async {
+    if (busy || !mounted) return;
+    setState(() => busy = true);
+    try {
+      final r = await widget.api.get('$base/appointments');
+      final days = (r['dates'] as List).map((x) => x.toString()).toList();
+      if (mounted) setState(() {
+        dates = days; appointments = objects(r['appointments']);
+        selected = dates.contains(selected) ? selected : dates.isEmpty ? null : dates.first;
+        error = null;
+      });
+    } catch (e) { if (mounted) setState(() => error = message(e)); }
+    finally { if (mounted) setState(() => busy = false); }
+  }
+  Future<void> action(Json a, String decision) async {
+    if (busy) return;
+    if (decision == 'cancel') {
+      final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
+        title: const Text('Cancel appointment?'),
+        actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Cancel appointment'))],
+      ));
+      if (ok != true || !mounted || busy) return;
+    }
+    setState(() => busy = true);
+    try {
+      await widget.api.post('$base/appointments/${a['date']}/${a['id']}/$decision', {});
+      if (mounted) toast(context, decision == 'check-in' ? 'Token #${a['tokenNumber']} checked in' : 'Appointment cancelled');
+    } catch (e) { if (mounted) toast(context, message(e)); }
+    finally { if (mounted) { setState(() => busy = false); await load(); } }
+  }
+  @override
+  Widget build(BuildContext context) {
+    final rows = appointments.where((a) => a['date'] == selected).toList();
+    return Scaffold(appBar: AppBar(title: const Text('Advance appointments'), actions: [
+      IconButton(onPressed: busy ? null : load, icon: const Icon(Icons.refresh), tooltip: 'Refresh')]),
+      body: SafeArea(child: RefreshIndicator(onRefresh: load, child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(16), children: [
+          if (busy && dates.isEmpty) const LinearProgressIndicator(),
+          if (error != null) Text(error!, style: const TextStyle(color: Colors.red)),
+          if (dates.isNotEmpty) Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final d in dates) ChoiceChip(label: Text(d == dates.first ? 'Today' : d),
+              selected: d == selected, onSelected: (_) => setState(() => selected = d)),
+          ]),
+          const SizedBox(height: 12),
+          if (dates.isNotEmpty && rows.isEmpty) const Text('No appointments for this date.'),
+          for (final a in rows) Card(child: Padding(padding: const EdgeInsets.all(14), child:
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('#${a['tokenNumber']} · ${a['time']}', style: const TextStyle(fontSize: 20,fontWeight: FontWeight.w800)),
+              Text('${a['name']} · ${a['status']}'),
+              if (a['status'] == 'Confirmed') Wrap(spacing: 8, children: [
+                if (selected == dates.first) FilledButton(onPressed: busy ? null : () => action(a,'check-in'), child: const Text('Check in')),
+                TextButton(onPressed: busy ? null : () => action(a,'cancel'), child: const Text('Cancel')),
+              ]),
+            ]))),
+        ],
+      ))));
+  }
 }

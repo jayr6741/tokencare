@@ -1,5 +1,6 @@
 'use client';
 import {watchQueue,refreshQueue} from './live';
+import {ClinicAppointments} from './Appointments';
 import {announceQueueTurn,announceGenerated,announceHelp,prepareVoice,stopVoice} from './voice';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
@@ -7,9 +8,9 @@ import {api,post,patch,Button,Icon,Badge,Heading,Stat,Table,Form,Modal,ui,day,mo
 import type {Notify} from './common';
 import type {AdminClinic,AdminData,Billing,Clinic,Gateway,Lang,Order,Plan,Session,Staff,Subscription,Token} from './types';
 declare global{interface Window{ClinicQR?:(data:string)=>string;ClinicQRJpeg?:(data:string)=>string;Razorpay?:new(options:Record<string,unknown>)=>{open:()=>void}}}
-type Page='overview'|'queue'|'history'|'qr'|'staff'|'settings'|'billing'|'register'|'clinics'|'plans'|'transactions'|'gateway'|'trial-requests';
+type Page='overview'|'queue'|'history'|'qr'|'staff'|'settings'|'billing'|'register'|'clinics'|'plans'|'transactions'|'gateway'|'trial-requests'|'appointments';
 type Menu=[Page,string,string];
-const allClinicMenus:Menu[]=[['overview','Overview','overview'],['queue','Consultations','queue'],['history','Token history','history'],['qr','QR booking','qr'],['staff','User Management','staff'],['settings','Clinic settings','settings'],['billing','Subscription','billing']];
+const allClinicMenus:Menu[]=[['overview','Overview','overview'],['queue','Consultations','queue'],['appointments','Appointments','history'],['history','Token history','history'],['qr','QR booking','qr'],['staff','User Management','staff'],['settings','Clinic settings','settings'],['billing','Subscription','billing']];
 const superMenus:Menu[]=[['overview','Platform overview','overview'],['clinics','Clinics','staff'],['trial-requests','Trial requests','history'],['plans','Subscription plans','billing'],['transactions','Transactions','billing'],['gateway','Razorpay setup','billing']];
 const loadScript=(src:string,ready:()=>boolean)=>new Promise<void>((resolve,reject)=>{if(ready()){resolve();return}const existing=document.querySelector<HTMLScriptElement>('script[src="'+src+'"]');if(existing){existing.addEventListener('load',()=>resolve(),{once:true});existing.addEventListener('error',()=>reject(Error('Could not load script')),{once:true});return}const script=document.createElement('script');script.src=src;script.onload=()=>resolve();script.onerror=()=>reject(Error('Could not load script'));document.head.appendChild(script)});
 export default function Workspace({initial,superRoute,notify}:{initial:Session;superRoute:boolean;notify:Notify}){
@@ -49,10 +50,10 @@ export default function Workspace({initial,superRoute,notify}:{initial:Session;s
  },[load,cid,superRoute,page]);
  useEffect(()=>{document.documentElement.lang=l},[l]);
 
- const menus:Menu[]=superRoute?superMenus.map(([id,label,icon]):Menu=>[id,id==='trial-requests'&&admin?.clinics.some(c=>c.trial?.extensionRequest?.status==='Pending')?label+' ('+admin.clinics.filter(c=>c.trial?.extensionRequest?.status==='Pending').length+')':label,icon]):page==='register'||!cid?[['register','Register clinic','plus']]:!clinic?allClinicMenus:!permitted?(clinic.role==='clinic'&&clinic.status==='Active'?[['billing','Subscription','billing']]:[]):clinic.role==='clinic'?allClinicMenus:[['queue','Patient queue','queue'],['history','Token history','history'],...(clinic.role==='reception'?[['qr','QR booking','qr'] as Menu]:[])];
- const mobileOrder:Page[]=superRoute?['overview','clinics','trial-requests','plans','transactions']:['overview','queue','qr','history','billing','register'];
+ const menus:Menu[]=superRoute?superMenus.map(([id,label,icon]):Menu=>[id,id==='trial-requests'&&admin?.clinics.some(c=>c.trial?.extensionRequest?.status==='Pending')?label+' ('+admin.clinics.filter(c=>c.trial?.extensionRequest?.status==='Pending').length+')':label,icon]):page==='register'||!cid?[['register','Register clinic','plus']]:!clinic?allClinicMenus:!permitted?(clinic.role==='clinic'&&clinic.status==='Active'?[['billing','Subscription','billing']]:[]):clinic.role==='clinic'?allClinicMenus:[['queue','Patient queue','queue'],['appointments','Appointments','history'],['history','Token history','history'],...(clinic.role==='reception'?[['qr','QR booking','qr'] as Menu]:[])];
+ const mobileOrder:Page[]=superRoute?['overview','clinics','trial-requests','plans','transactions']:['overview','queue','appointments','qr','history','billing','register'];
  const mobileTabs=mobileOrder.map(id=>menus.find(([key])=>key===id)).filter((v):v is Menu=>!!v).slice(0,4);
- const mobileLabels:Partial<Record<Page,[string,string,string]>>={overview:['Home','होम','હોમ'],queue:['Queue','कतार','કતાર'],qr:['QR code','QR कोड','QR કોડ'],history:['History','रिकॉर्ड','રેકોર્ડ'],billing:['Plan','प्लान','પ્લાન'],register:['Register','रजिस्टर','નોંધણી'],clinics:['Clinics','क्लिनिक','ક્લિનિક'],'trial-requests':['Requests','Requests','Requests'],plans:['Plans','प्लान','પ્લાન'],transactions:['Payments','पेमेंट','પેમેન્ટ']};
+ const mobileLabels:Partial<Record<Page,[string,string,string]>>={overview:['Home','होम','હોમ'],queue:['Queue','कतार','કતાર'],qr:['QR code','QR कोड','QR કોડ'],history:['History','रिकॉर्ड','રેકોર્ડ'],appointments:['Bookings','बुकिंग','બુકિંગ'],billing:['Plan','प्लान','પ્લાન'],register:['Register','रजिस्टर','નોંધણી'],clinics:['Clinics','क्लिनिक','ક્લિનિક'],'trial-requests':['Requests','Requests','Requests'],plans:['Plans','प्लान','પ્લાન'],transactions:['Payments','पेमेंट','પેમેન્ટ']};
  const mobileLabel=(id:Page,fallback:string)=>mobileLabels[id]?.[l==='hi'?1:l==='gu'?2:0]||t(fallback);
  const moreLabel=l==='hi'?'अधिक':l==='gu'?'વધુ':'More';
  async function act(fn:()=>Promise<unknown>,message?:string){
@@ -121,6 +122,7 @@ export default function Workspace({initial,superRoute,notify}:{initial:Session;s
  if(!clinic)return <div className="card">Loading…</div>;
  if(page==='billing'&&clinic.role==='clinic'&&clinic.status==='Active')return <>{h('Subscription','Purchase or renew your clinic plan. Payment is verified by the server.')}<div className="banner">Status: <b>{t(subLabel(sub))}</b> · Plan: {t(sub?.plan||'None')} · Expires: {day(sub?.expiresAt)}{billing?.mode==='test'?' · Test payments never unlock live access.':!billing?.paymentConfigured?' · Razorpay setup pending. Contact platform admin.':''}</div>{extensionCard()}{planCards(plans)}<div className="card history"><h2>Payment history</h2>{ordersTable(billing?.orders||[])}</div></>;
  if(!permitted){const suspended=clinic.status==='Suspended',expired=sub?.status==='Expired';return <div className="lock-wrap"><div className="card lock-card"><div className="lock-mark"><Icon name="lock"/></div>{badge(suspended?'Suspended':sub?.status||'No plan')}<h1>{t(suspended?'Clinic suspended':expired?(sub?.source==='trial'?'Free trial ended':'Your subscription has expired'):'Activate your clinic')}</h1><p>{suspended?'Contact platform support.':clinic.role==='clinic'?'Purchase or renew a subscription to unlock clinic operations and patient QR booking.':'Please ask your clinic administrator to purchase or renew its subscription.'}</p><div className="lock-info"><strong>{clinic.name}</strong><span>Plan: {t(sub?.plan||'No plan')} · Valid until: {day(sub?.expiresAt)}</span></div>{!suspended&&clinic.role==='clinic'&&<><B label={expired?'Renew plan':'Purchase plan'} click={()=>nav('billing')} kind="green" icon="billing"/>{extensionCard()}</>}</div></div>}
+ if(page==='appointments')return <ClinicAppointments key={cid} clinic={clinic} lang={l} notify={notify}/>;
  if(page==='history')return <>{h('Token history','Today’s clinic tokens, including missed, completed and cancelled bookings.')}<div className="card"><Table lang={l} headers={['Token','Visitor','Status']} rows={[...tokens].sort((a,b)=>b.number-a.number).map(x=>['#'+x.number,x.alias,badge(x.status)])}/></div></>;
  if(page==='queue'||clinic.role!=='clinic'&&page==='overview'){
  const assistant=clinic.role==='reception';

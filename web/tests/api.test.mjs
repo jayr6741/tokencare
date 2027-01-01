@@ -504,3 +504,44 @@ test('doctor and assistant use the same live queue controls while account permis
  assert.match(ui,/assistant-intake/);
  assert.match(ui,/Doctor consultation/);
 });
+
+test('advance appointment reserves token immediately, prevents overlapping slots and checks in same token',async()=>{
+ const doc={id:'appt-doc',email:'appt-doc@example.com'},staff={id:'appt-staff',email:'appt-staff@example.com'};
+ const c=await call('/api/clinics',{method:'POST',user:doc,body:{name:'Appointment clinic',doctor:'Dr Appointment'}});
+ assert.equal(c.status,201);
+ const id=c.json.id,base='/api/clinic/'+id,publicBase='/api/public/clinics/'+id+'/appointments';
+ await DB.update('clinic_trials',{clinic_id:id},{$set:{expires_at:Date.now()+7*86400000}});
+ await DB.insert('members',{clinic_id:id,email:staff.email,user_id:staff.id,role:'reception',created_at:Date.now()});
+ const schedule={enabled:true,start:'10:00',end:'13:00',minutes:15,weekdays:[0,1,2,3,4,5,6]};
+ assert.equal((await call(base+'/appointments/schedule',{method:'PATCH',user:staff,body:schedule})).status,403);
+ assert.equal((await call(base+'/appointments/schedule',{method:'PATCH',user:doc,body:schedule})).status,200);
+ const slots=await call(publicBase);assert.equal(slots.status,200);assert.equal(slots.json.days.length,2);
+ const {date,time}= {date:slots.json.days[0].date,time:slots.json.days[0].slots[0]};
+ const payload={date,time,name:'Reserved Patient',requestId:randomUUID()};
+ const book=b=>call(publicBase,{method:'POST',body:b});
+ const results=await Promise.all([book(payload),book({...payload,requestId:randomUUID()})]);
+ assert.deepEqual(results.map(x=>x.status).sort(),[201,409]);
+ const a=results[0].status===201?results[0].json.appointment:results[1].json.appointment;
+ assert.equal(a.tokenNumber,1);assert.equal(a.status,'Confirmed');assert.equal(a.name,undefined);
+ const retry=await book({...payload,requestId:a.id});assert.equal(retry.status,201);assert.equal(retry.json.appointment.tokenId,a.tokenId);
+ assert.equal((await call(publicBase)).json.days[0].slots.includes(time),false);
+ assert.equal((await call(base+'/appointments',{user:outsider})).status,403);
+ const list=await call(base+'/appointments',{user:staff});assert.equal(list.status,200);assert.equal(list.json.appointments[0].name,'Reserved Patient');
+ assert.equal((await DB.findOne('tokens',{id:a.tokenId})).status,'Reserved');
+ assert.equal((await call(base+'/queue',{user:doc})).json.tokens.some(t=>t.id===a.tokenId),false);
+ const path=base+'/appointments/'+date+'/'+a.id;
+ assert.equal((await call(path+'/check-in',{method:'POST',user:staff,body:{}})).status,409);
+ const second=await book({...payload,time:slots.json.days[0].slots[1],requestId:randomUUID()});assert.equal(second.status,201);assert.equal(second.json.appointment.tokenNumber,2);
+ const b=second.json.appointment;
+ assert.equal((await call(publicBase+'/'+date+'/'+b.id,{method:'DELETE',extra:{origin}})).status,200);
+ assert.equal((await call(publicBase)).json.days[0].slots.includes(b.time),true);
+ // Simulate the appointment date without changing the real clock or production data.
+ const today=list.json.dates[0],row=await DB.findOne('platform_settings',{key:'appointments:'+id+':'+date});
+ const records=JSON.parse(row.value).filter(r=>r.id===a.id).map(r=>({...r,date:today}));
+ await DB.insert('platform_settings',{key:'appointments:'+id+':'+today,value:JSON.stringify(records),updated_at:Date.now()});
+ await DB.update('tokens',{id:a.tokenId},{$set:{day:today}});
+ const check=()=>call(base+'/appointments/'+today+'/'+a.id+'/check-in',{method:'POST',user:staff,body:{}});
+ const checked=await check();assert.equal(checked.status,200);assert.equal(checked.json.appointment.tokenId,a.tokenId);assert.equal(checked.json.appointment.tokenNumber,1);
+ assert.equal((await check()).status,200);
+ assert.equal((await DB.findOne('tokens',{id:a.tokenId})).status,'Serving');
+});

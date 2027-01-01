@@ -1,5 +1,6 @@
 'use client';
 import {watchQueue,refreshQueue} from './live';
+import {PatientAppointments} from './Appointments';
 import {speakText,prepareVoice,stopVoice} from './voice';
 import {useEffect,useState,useRef} from 'react';
 import {api,post,Button,Icon,useLanguage,ApiError} from './common';
@@ -97,6 +98,7 @@ export default function Patient({clinicId,notify}:{clinicId:string;notify:Notify
   </>}
  </section>:null;
  const bookButton=<Button id="patient-book" kind="green full-btn patient-primary" disabled={busy} icon="plus" onClick={()=>void book()}>{token?l.again:l.get}</Button>;
+ const advance=<PatientAppointments key={clinicId} clinicId={clinicId} lang={lang} onTrack={id=>{track.current=id;setToken(null);setTracked(id);try{localStorage.setItem(key+':token',id)}catch{}}}/>;
  const top=<div className="patient-top"><div className="public-brand"><span className="patient-brand-mark" aria-hidden="true">✚</span><span>TokenCare</span></div><div className="lang-select" role="group" aria-label={l.lang}>{([['en','English'],['hi','हिन्दी'],['gu','ગુજરાતી']] as const).map(([k,label])=><button type="button" key={k} aria-pressed={lang===k} className={lang===k?'selected':''} onClick={()=>changeLang(k)}>{label}</button>)}</div></div>;
  if(error)return <main className="public-page">{top}<div className="card lock-card"><div className="lock-mark"><Icon name="lock"/></div><h1>{l.offline}</h1><p>{l.contact}</p><Button kind="green full-btn" icon="refresh" onClick={()=>void refresh()}>{l.retry}</Button><Button kind="secondary full-btn" icon="speaker" onClick={listen}>{l.help}</Button></div></main>;
  const reconnectText={en:'Connection interrupted. Reconnecting… Token status may be out of date.',hi:'कनेक्शन टूट गया। फिर से जुड़ रहे हैं… टोकन की स्थिति पुरानी हो सकती है।',gu:'કનેક્શન તૂટી ગયું છે. ફરી જોડાઈ રહ્યા છીએ… ટોકનની સ્થિતિ જૂની હોઈ શકે છે.'}[lang];
@@ -124,6 +126,7 @@ export default function Patient({clinicId,notify}:{clinicId:string;notify:Notify
   </div>
   {notifications('page')}
   {!active(token)&&bookButton}
+  {advance}
   {shortcut('page')}
   <p className="ticket-note">{l.note}</p>
   <dialog ref={setupDialog} className="patient-setup-dialog" aria-labelledby="patient-setup-title" onClose={()=>setSetupOpen(false)} onCancel={()=>setSetupOpen(false)}>
@@ -142,6 +145,7 @@ export default function Patient({clinicId,notify}:{clinicId:string;notify:Notify
  </main>;
  return <main className="public-page">{top}{reconnectNotice}<div className="patient-clinic"><span className="tag">{l.booking}</span><h1>{info.name}</h1><p>{info.doctor} · {info.timing}</p></div><div className="now-card" aria-live="polite"><div><div className="now-label">{l.now}</div><div className="now-number">{info.nowServing==null?'—':'#'+info.nowServing}</div>{info.nowServing==null&&<p className="now-caption">{l.noCurrent}</p>}</div><div className="now-icon"><Icon name="queue"/></div></div>
  <div className="card patient-start"><h2>{l.noToken}</h2><p>{l.noLogin}</p>{bookButton}<div className="patient-steps">{[['plus',l.step1],['history',l.step2],['check',l.step3]].map(([i,label],n)=><div key={i}><div className="step-icon"><Icon name={i}/></div><b>{n+1}. {label}</b></div>)}</div></div>
+ {advance}
  {shortcut('page')}
  <div className="patient-actionbar" aria-label={l.booking}><Button kind="secondary full-btn patient-listen" icon="speaker" onClick={listen}>{l.help}</Button><Button kind="ghost full-btn" icon="refresh" onClick={()=>void refresh()}>{l.refresh}</Button></div><div className="footer">{l.note}</div></main>
 }
